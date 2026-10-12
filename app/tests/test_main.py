@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
-from app.main import app, ORDERS
+
+from app.main import ORDERS, app
 
 client = TestClient(app)
 

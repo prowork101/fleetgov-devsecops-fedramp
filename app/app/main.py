@@ -2,7 +2,8 @@
 import hmac
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 from threading import Lock
 from typing import Literal
 
@@ -10,7 +11,6 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from pathlib import Path
 
 app = FastAPI(title="FleetGov", description="Synthetic fleet readiness dashboard", version="1.0.0", docs_url=None, redoc_url=None)
 STATIC = Path(__file__).parent / "static"
@@ -105,7 +105,7 @@ def list_orders(_: None = Depends(authenticate)):
 @app.post("/api/work-orders", response_model=WorkOrder, status_code=status.HTTP_201_CREATED)
 def create_order(payload: WorkOrderInput, _: None = Depends(authenticate)):
     aircraft_exists(payload.aircraft_id)
-    order = WorkOrder(**payload.model_dump(), id=str(uuid.uuid4()), created_at=datetime.now(timezone.utc))
+    order = WorkOrder(**payload.model_dump(), id=str(uuid.uuid4()), created_at=datetime.now(UTC))
     with LOCK:
         ORDERS[order.id] = order
     return order
