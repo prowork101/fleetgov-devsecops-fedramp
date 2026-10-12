@@ -27,7 +27,9 @@ variables:
 # ================================================
 terraform_validate:
   stage: validate
-  image: hashicorp/terraform:1.9
+  image:
+    name: hashicorp/terraform:1.9
+    entrypoint: [""]
   script:
     - cd "$TF_ROOT"
     - terraform fmt -check -recursive
