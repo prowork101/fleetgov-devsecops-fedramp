@@ -1,0 +1,16 @@
+@'
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+*.pem
+*.key
+'@ | Set-Content .gitignore
