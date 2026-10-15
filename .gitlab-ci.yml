@@ -38,6 +38,7 @@ terraform_validate:
 # STAGE 2: SCAN
 # ================================================
 
+
 sonarqube_scan:
   stage: scan
   image:
@@ -53,12 +54,18 @@ sonarqube_scan:
   script:
     - ': "${SONAR_HOST_URL:?Configure SONAR_HOST_URL}"'
     - ': "${SONAR_TOKEN:?Configure SONAR_TOKEN}"'
-    - sonar-scanner -Dsonar.projectKey="$CI_PROJECT_PATH_SLUG" -Dsonar.sources=. -Dsonar.qualitygate.wait=true
+    - sonar-scanner
+        -Dsonar.projectKey="$CI_PROJECT_PATH_SLUG"
+        -Dsonar.sources=app
+        -Dsonar.qualitygate.wait=true
+    - test -f .scannerwork/report-task.txt
     - cp .scannerwork/report-task.txt sonar-task.txt
   artifacts:
-    when: always
+    when: on_success
     paths:
       - sonar-task.txt
+    expire_in: 30 days
+
 
 trivy_dependencies:
   stage: scan
