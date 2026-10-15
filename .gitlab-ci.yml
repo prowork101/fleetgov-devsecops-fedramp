@@ -37,13 +37,15 @@ terraform_validate:
     - terraform init -backend=false -input=false
     - terraform validate -no-color
 
+
 application_validate:
   stage: validate
   image: python:3.12-slim
   script:
     - python -m compileall -q app
-    - pip install --no-cache-dir -r requirements.txt
+    - pip install --no-cache-dir -r app/requirements.txt
     - pip check
+
 
 # ================================================
 # STAGE 2: SCAN
