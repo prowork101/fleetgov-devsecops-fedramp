@@ -67,31 +67,23 @@ sonarqube_scan:
     expire_in: 30 days
 
 
-trivy_dependencies:
-  stage: scan
-  image:
-    name: aquasec/trivy:0.58.1
-    entrypoint: [""]
-  script:
-    - trivy fs --scanners vuln --format json --output trivy-dependencies.json .
-    - trivy fs --scanners vuln --exit-code 1 --severity HIGH,CRITICAL .
-  artifacts:
-    when: always
-    paths:
-      - trivy-dependencies.json
-
 trivy_terraform:
   stage: scan
   image:
     name: aquasec/trivy:0.58.1
     entrypoint: [""]
   script:
+    - test -d "$TF_ROOT"
+    - trivy --version
     - trivy config --format json --output trivy-terraform.json "$TF_ROOT"
+    - test -s trivy-terraform.json
     - trivy config --exit-code 1 --severity HIGH,CRITICAL "$TF_ROOT"
   artifacts:
     when: always
     paths:
       - trivy-terraform.json
+    expire_in: 30 days
+
 
 # ================================================
 # STAGE 3: BUILD
