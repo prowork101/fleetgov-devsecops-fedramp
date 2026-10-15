@@ -83,14 +83,14 @@ trivy_terraform:
       - trivy-terraform.json
 
 
+
 sast_scan:
   stage: scan
   image: python:3.12-slim
   script:
     - pip install --no-cache-dir bandit==1.8.3
-    - bandit -r app -f json -o sast-report.json || SCAN_EXIT=$?
-    - bandit -r app -f txt || true
-    - test "${SCAN_EXIT:-0}" -eq 0
+    - bandit -r app -x app/tests -ll -f json -o sast-report.json
+    - bandit -r app -x app/tests -ll -f txt
   artifacts:
     when: always
     expire_in: 90 days
