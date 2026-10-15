@@ -65,11 +65,14 @@ trivy_dependencies:
     paths:
       - trivy-dependencies.json
 
+
 trivy_terraform:
   stage: scan
   image:
-    name: aquasec/trivy:0.58.1
+    name: aquasec/trivy:latest
     entrypoint: [""]
+  variables:
+    TRIVY_DISABLE_VEX_NOTICE: "true"
   script:
     - trivy --version
     - test -d "$TF_ROOT"
@@ -81,6 +84,7 @@ trivy_terraform:
     expire_in: 90 days
     paths:
       - trivy-terraform.json
+
 
 
 
