@@ -36,4 +36,6 @@ module "compute" {
 
 module "monitoring" {
   source = "../../modules/monitoring"
+
+  name = local.name
 }
