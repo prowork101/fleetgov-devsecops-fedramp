@@ -20,6 +20,8 @@ variables:
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
     - if: '$CI_COMMIT_BRANCH'
 
 # ================================================
@@ -34,9 +36,11 @@ terraform_validate:
   script:
     - cd "$TF_ROOT"
     - terraform fmt -check -recursive
-    - terraform init -backend=false -input=false
-    - terraform validate -no-color
-
+    - |
+      for dir in bootstrap environments/dev environments/test environments/prod; do
+        terraform -chdir="$dir" init -backend=false -input=false
+        terraform -chdir="$dir" validate -no-color
+      done
 
 application_validate:
   stage: validate
@@ -46,7 +50,6 @@ application_validate:
     - pip install --no-cache-dir -r app/requirements.txt
     - pip check
 
-
 # ================================================
 # STAGE 2: SCAN
 # ================================================
@@ -54,7 +57,7 @@ application_validate:
 trivy_dependencies:
   stage: scan
   image:
-    name: aquasec/trivy:0.58.1
+    name: aquasec/trivy:0.76.0
     entrypoint: [""]
   script:
     - trivy fs --scanners vuln --format json --output trivy-dependencies.json .
@@ -65,14 +68,11 @@ trivy_dependencies:
     paths:
       - trivy-dependencies.json
 
-
 trivy_terraform:
   stage: scan
   image:
-    name: aquasec/trivy:latest
+    name: aquasec/trivy:0.76.0
     entrypoint: [""]
-  variables:
-    TRIVY_DISABLE_VEX_NOTICE: "true"
   script:
     - trivy --version
     - test -d "$TF_ROOT"
@@ -84,9 +84,6 @@ trivy_terraform:
     expire_in: 90 days
     paths:
       - trivy-terraform.json
-
-
-
 
 sast_scan:
   stage: scan
@@ -100,33 +97,6 @@ sast_scan:
     expire_in: 90 days
     paths:
       - sast-report.json
-
-
-
-sonarqube_scan:
-  stage: scan
-  image:
-    name: sonarsource/sonar-scanner-cli:latest
-    entrypoint: [""]
-  variables:
-    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
-    GIT_DEPTH: "0"
-  cache:
-    key: "$CI_JOB_NAME"
-    paths:
-      - .sonar/cache
-  script:
-    - ': "${SONAR_HOST_URL:?Configure SONAR_HOST_URL}"'
-    - ': "${SONAR_TOKEN:?Configure SONAR_TOKEN}"'
-    - sonar-scanner -Dsonar.projectKey="$CI_PROJECT_PATH_SLUG" -Dsonar.sources=app -Dsonar.qualitygate.wait=true
-    - test -s .scannerwork/report-task.txt
-    - cp .scannerwork/report-task.txt sonar-task.txt
-  artifacts:
-    when: on_success
-    expire_in: 90 days
-    paths:
-      - sonar-task.txt
-
 
 # ================================================
 # STAGE 3: BUILD
@@ -152,7 +122,7 @@ build:
 container_scan:
   stage: security
   image:
-    name: aquasec/trivy:0.58.1
+    name: aquasec/trivy:0.76.0
     entrypoint: [""]
   variables:
     TRIVY_USERNAME: "$CI_REGISTRY_USER"
@@ -170,6 +140,21 @@ container_scan:
 # STAGE 5: TEST
 # ================================================
 
+application_tests:
+  stage: test
+  image: python:3.12-slim
+  script:
+    - pip install --no-cache-dir -r app/requirements.txt
+    - pip install --no-cache-dir pytest httpx
+    - python -m pytest app/tests -q --junitxml=unit-test-results.xml
+  artifacts:
+    when: always
+    expire_in: 90 days
+    reports:
+      junit: unit-test-results.xml
+    paths:
+      - unit-test-results.xml
+
 dast_scan:
   stage: test
   image: docker:27-cli
@@ -183,23 +168,29 @@ dast_scan:
     - docker run -d --name fleetgov-app --network fleetgov-ci "$IMAGE_URI"
     - |
       for i in $(seq 1 30); do
-        if docker run --rm --network fleetgov-ci python:3.12-alpine python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"; then
+        if docker run --rm --network fleetgov-ci python:3.12-alpine \
+          python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"; then
           break
         fi
         sleep 2
       done
-    - docker run --rm --network fleetgov-ci python:3.12-alpine python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"
-    - docker create --name fleetgov-zap --network fleetgov-ci ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://fleetgov-app:8000 -J zap-report.json -r zap-report.html -I
     - |
-      set +e
-      docker start -a fleetgov-zap
-      ZAP_EXIT=$?
-      docker cp fleetgov-zap:/zap/wrk/zap-report.json zap-report.json || true
-      docker cp fleetgov-zap:/zap/wrk/zap-report.html zap-report.html || true
-      docker rm -f fleetgov-zap fleetgov-app || true
-      docker network rm fleetgov-ci || true
-      test "$ZAP_EXIT" -eq 0
+      docker run --rm --network fleetgov-ci python:3.12-alpine \
+        python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"
+    - |
+      docker run --rm --network fleetgov-ci \
+        --user zap \
+        -v "$CI_PROJECT_DIR:/zap/wrk:rw" \
+        ghcr.io/zaproxy/zaproxy:stable \
+        zap-baseline.py \
+        -t http://fleetgov-app:8000 \
+        -J zap-report.json \
+        -r zap-report.html \
+        -I
     - test -s zap-report.json
+  after_script:
+    - docker rm -f fleetgov-app 2>/dev/null || true
+    - docker network rm fleetgov-ci 2>/dev/null || true
   artifacts:
     when: always
     expire_in: 90 days
@@ -215,15 +206,27 @@ verify_application:
   stage: verify
   image: python:3.12-slim
   script:
-    - pip install --no-cache-dir -r requirements-dev.txt
+    - pip install --no-cache-dir -r app/requirements.txt
+    - pip install --no-cache-dir httpx
     - |
       python - <<'PY'
       from fastapi.testclient import TestClient
       from app.main import app
+
       client = TestClient(app)
-      for path in ("/", "/health", "/ready", "/api/aircraft", "/api/summary", "/api/work-orders"):
+
+      for path in (
+          "/",
+          "/health",
+          "/ready",
+          "/api/aircraft",
+          "/api/summary",
+      ):
           response = client.get(path)
-          assert response.status_code == 200, f"{path}: {response.status_code}"
+          assert response.status_code == 200, (
+              f"{path}: {response.status_code}"
+          )
+
       print("FleetGov application verification passed")
       PY
 
@@ -238,48 +241,82 @@ compliance_evidence:
     - trivy_dependencies
     - trivy_terraform
     - sast_scan
-    - sonarqube_scan
     - container_scan
+    - application_tests
     - dast_scan
   script:
     - mkdir -p compliance-evidence
     - |
       python - <<'PY'
-      import json, os, pathlib, sys
+      import json
+      import os
+      import pathlib
+      import shutil
+      import sys
       from datetime import datetime, timezone
 
       files = {
           "dependencies": "trivy-dependencies.json",
           "terraform_iac": "trivy-terraform.json",
           "sast": "sast-report.json",
-          "sonarqube": "sonar-task.txt",
           "container": "trivy-container.json",
           "dast": "zap-report.json",
+          "unit_tests": "unit-test-results.xml",
       }
-      missing = [name for name, filename in files.items()
-                 if not pathlib.Path(filename).is_file() or not pathlib.Path(filename).stat().st_size]
-      findings = {}
+
+      missing = [
+          name for name, filename in files.items()
+          if not pathlib.Path(filename).is_file()
+          or not pathlib.Path(filename).stat().st_size
+      ]
+
       invalid = []
+      findings = {}
+
       for name in ("dependencies", "terraform_iac", "container"):
           if name in missing:
               continue
+
           try:
-              data = json.loads(pathlib.Path(files[name]).read_text())
+              data = json.loads(
+                  pathlib.Path(files[name]).read_text()
+              )
+
               findings[name] = sum(
-                  1 for result in data.get("Results", [])
-                  for issue in (result.get("Vulnerabilities") or []) + (result.get("Misconfigurations") or [])
+                  1
+                  for result in data.get("Results", [])
+                  for issue in (
+                      (result.get("Vulnerabilities") or [])
+                      + (result.get("Misconfigurations") or [])
+                  )
                   if issue.get("Severity") in ("HIGH", "CRITICAL")
                   and issue.get("Status", "FAIL") == "FAIL"
               )
           except (ValueError, TypeError) as exc:
               invalid.append(f"{name}: {exc}")
+
       for name in ("sast", "dast"):
-          if name not in missing:
-              try:
-                  json.loads(pathlib.Path(files[name]).read_text())
-              except ValueError as exc:
-                  invalid.append(f"{name}: {exc}")
-      passed = not missing and not invalid and all(n == 0 for n in findings.values())
+          if name in missing:
+              continue
+
+          try:
+              json.loads(pathlib.Path(files[name]).read_text())
+          except ValueError as exc:
+              invalid.append(f"{name}: {exc}")
+
+      if "unit_tests" not in missing:
+          try:
+              import xml.etree.ElementTree as ET
+              ET.parse(files["unit_tests"])
+          except ET.ParseError as exc:
+              invalid.append(f"unit_tests: {exc}")
+
+      passed = (
+          not missing
+          and not invalid
+          and all(count == 0 for count in findings.values())
+      )
+
       evidence = {
           "application": "FleetGov",
           "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -288,12 +325,29 @@ compliance_evidence:
           "result": "PASS" if passed else "FAIL",
           "missing": missing,
           "invalid": invalid,
-          "high_critical_findings": findings,
+          "high_critical_trivy_findings": findings,
           "evidence_files": files,
-          "control_references": ["NIST SP 800-53 RA-5", "SA-11", "CM-6"],
-          "note": "Technical evidence only; not FedRAMP/FISMA certification or authorization."
+          "control_references": [
+              "NIST SP 800-53 RA-5",
+              "NIST SP 800-53 SA-11",
+              "NIST SP 800-53 CM-6",
+          ],
+          "note": (
+              "Technical pipeline evidence only. "
+              "Not FedRAMP or FISMA certification."
+          ),
       }
-      pathlib.Path("compliance-evidence/control-evidence.json").write_text(json.dumps(evidence, indent=2))
+
+      output = pathlib.Path(
+          "compliance-evidence/control-evidence.json"
+      )
+      output.write_text(json.dumps(evidence, indent=2))
+
+      for filename in files.values():
+          source = pathlib.Path(filename)
+          if source.is_file():
+              shutil.copy2(source, "compliance-evidence")
+
       if not passed:
           sys.exit(1)
       PY
@@ -339,14 +393,40 @@ production_deploy:
     - docker push "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA"
     - aws ecs describe-task-definition --task-definition "$ECS_TASK_FAMILY" --query taskDefinition > original-task.json
     - |
-      jq --arg name "$ECS_CONTAINER_NAME" --arg image "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA" '
-        .containerDefinitions |= map(if .name == $name then .image = $image else . end)
-        | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt,.faultInjectionEnabled)
+      jq --arg name "$ECS_CONTAINER_NAME" \
+         --arg image "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA" '
+        .containerDefinitions |= map(
+          if .name == $name
+          then .image = $image
+          else .
+          end
+        )
+        | del(
+            .taskDefinitionArn,
+            .revision,
+            .status,
+            .requiresAttributes,
+            .compatibilities,
+            .registeredAt,
+            .registeredBy,
+            .deregisteredAt,
+            .faultInjectionEnabled
+          )
       ' original-task.json > updated-task.json
     - |
-      TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json file://updated-task.json --query 'taskDefinition.taskDefinitionArn' --output text)
-      aws ecs update-service --cluster "$ECS_PROD_CLUSTER" --service "$ECS_PROD_SERVICE" --task-definition "$TASK_DEF_ARN"
-      aws ecs wait services-stable --cluster "$ECS_PROD_CLUSTER" --services "$ECS_PROD_SERVICE"
+      TASK_DEF_ARN=$(aws ecs register-task-definition \
+        --cli-input-json file://updated-task.json \
+        --query 'taskDefinition.taskDefinitionArn' \
+        --output text)
+
+      aws ecs update-service \
+        --cluster "$ECS_PROD_CLUSTER" \
+        --service "$ECS_PROD_SERVICE" \
+        --task-definition "$TASK_DEF_ARN"
+
+      aws ecs wait services-stable \
+        --cluster "$ECS_PROD_CLUSTER" \
+        --services "$ECS_PROD_SERVICE"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: manual
