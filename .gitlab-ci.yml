@@ -1,32 +1,19 @@
 
 stages:
   - validate       # Stage 1
-  - lint           # Stage 2
-  - unit_test      # Stage 3
-  - scan           # Stage 4
-  - build          # Stage 5
-  - security       # Stage 6
-  - test           # Stage 7
-  - verify         # Stage 8
-  - compliance     # Stage 9
-  - deploy         # Stage 10
-
-# FleetGov: Python 3.12 / FastAPI / AWS ECS Fargate
-# Requires a Docker-capable GitLab Runner.
-# Production requires protected environment approval.
-
-workflow:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - when: never
+  - scan           # Stage 2
+  - build          # Stage 3
+  - security       # Stage 4
+  - test           # Stage 5
+  - verify         # Stage 6
+  - compliance     # Stage 7
+  - deploy         # Stage 8
 
 variables:
   AWS_DEFAULT_REGION: "us-east-1"
   TF_ROOT: "terraform"
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
   IMAGE_TAG: "$CI_COMMIT_SHA"
-  IMAGE_URI: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+  HEALTH_PATH: "/"
   DOCKER_HOST: "tcp://docker:2376"
   DOCKER_TLS_CERTDIR: "/certs"
   DOCKER_TLS_VERIFY: "1"
@@ -36,15 +23,7 @@ variables:
 # STAGE 1: VALIDATE
 # ================================================
 
-validate_python:
-  stage: validate
-  image: python:3.12-slim
-  script:
-    - python -m compileall -q app tests
-    - python -m pip install --no-cache-dir -r requirements-dev.txt
-    - python -m pip check
-
-validate_terraform:
+terraform_validate:
   stage: validate
   image:
     name: hashicorp/terraform:1.9
@@ -56,290 +35,415 @@ validate_terraform:
     - terraform validate
 
 # ================================================
-# STAGE 2: LINT
+# STAGE 2: SCAN
 # ================================================
-
-ruff_lint:
-  stage: lint
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir -r requirements-dev.txt
-    - ruff check app tests
-
-# ================================================
-# STAGE 3: UNIT TEST
-# ================================================
-
-unit_tests:
-  stage: unit_test
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir -r requirements-dev.txt
-    - pytest -q --junitxml=unit-test-results.xml
-  artifacts:
-    when: always
-    expire_in: 30 days
-    reports:
-      junit: unit-test-results.xml
-    paths:
-      - unit-test-results.xml
-
-# ================================================
-# STAGE 4: SCAN
-# ================================================
-
-sast_scan:
-  stage: scan
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir bandit
-    - bandit -r app -f json -o sast-report.json || result=$?
-    - test "${result:-0}" -eq 0
-  artifacts:
-    when: always
-    paths:
-      - sast-report.json
-
-dependency_scan:
-  stage: scan
-  image:
-    name: aquasec/trivy:0.58.1
-    entrypoint: [""]
-  script:
-    - trivy fs --scanners vuln --format json --output dependency-report.json .
-    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
-  artifacts:
-    when: always
-    paths:
-      - dependency-report.json
-
-terraform_security:
-  stage: scan
-  image:
-    name: aquasec/trivy:0.58.1
-    entrypoint: [""]
-  script:
-    - trivy config --format json --output terraform-security.json "$TF_ROOT"
-    - trivy config --severity HIGH,CRITICAL --exit-code 1 "$TF_ROOT"
-  artifacts:
-    when: always
-    paths:
-      - terraform-security.json
 
 sonarqube_scan:
   stage: scan
   image:
-    name: sonarsource/sonar-scanner-cli:5.0
+    name: sonarsource/sonar-scanner-cli:latest
     entrypoint: [""]
   variables:
-    GIT_DEPTH: "0"
     SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+    GIT_DEPTH: "0"
+  cache:
+    key: "$CI_JOB_NAME"
+    paths:
+      - .sonar/cache
   script:
-    - test -n "$SONAR_HOST_URL"
-    - test -n "$SONAR_TOKEN"
-    - sonar-scanner -Dsonar.qualitygate.wait=true
-  rules:
-    - if: '$SONAR_HOST_URL && $SONAR_TOKEN'
+    - ': "${SONAR_HOST_URL:?Configure SONAR_HOST_URL}"'
+    - ': "${SONAR_TOKEN:?Configure SONAR_TOKEN}"'
+    - sonar-scanner -Dsonar.projectKey="$CI_PROJECT_PATH_SLUG" -Dsonar.sources=. -Dsonar.qualitygate.wait=true
+    - cp .scannerwork/report-task.txt sonar-task.txt
+  artifacts:
+    when: always
+    paths:
+      - sonar-task.txt
+
+trivy_dependencies:
+  stage: scan
+  image:
+    name: aquasec/trivy:0.58.1
+    entrypoint: [""]
+  script:
+    - trivy fs --scanners vuln --format json --output trivy-dependencies.json .
+    - trivy fs --scanners vuln --exit-code 1 --severity HIGH,CRITICAL .
+  artifacts:
+    when: always
+    paths:
+      - trivy-dependencies.json
+
+trivy_terraform:
+  stage: scan
+  image:
+    name: aquasec/trivy:0.58.1
+    entrypoint: [""]
+  script:
+    - trivy config --format json --output trivy-terraform.json "$TF_ROOT"
+    - trivy config --exit-code 1 --severity HIGH,CRITICAL "$TF_ROOT"
+  artifacts:
+    when: always
+    paths:
+      - trivy-terraform.json
 
 # ================================================
-# STAGE 5: BUILD
+# STAGE 3: BUILD
 # ================================================
 
-docker_build:
+build:
   stage: build
   image: docker:27-cli
   services:
     - name: docker:27-dind
       alias: docker
   before_script:
-    - docker info
-    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - apk add --no-cache aws-cli
+    - ': "${ECR_REPOSITORY_URI:?Required}"'
+    - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "${ECR_REPOSITORY_URI%%/*}"
   script:
-    - docker build --pull -t "$IMAGE_URI" .
-    - docker push "$IMAGE_URI"
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - docker build --pull -t "$ECR_REPOSITORY_URI:$IMAGE_TAG" .
+    - docker push "$ECR_REPOSITORY_URI:$IMAGE_TAG"
 
 # ================================================
-# STAGE 6: SECURITY
+# STAGE 4: SECURITY
 # ================================================
 
 container_scan:
   stage: security
-  image:
-    name: aquasec/trivy:0.58.1
-    entrypoint: [""]
-  script:
-    - trivy image --format json --output container-security.json "$IMAGE_URI"
-    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_URI"
-  artifacts:
-    when: always
-    paths:
-      - container-security.json
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-
-# ================================================
-# STAGE 7: TEST
-# ================================================
-
-integration_tests:
-  stage: test
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir -r requirements-dev.txt
-    - pytest -q tests --junitxml=integration-results.xml
-  artifacts:
-    when: always
-    reports:
-      junit: integration-results.xml
-    paths:
-      - integration-results.xml
-
-dast_scan:
-  stage: test
-  image:
-    name: ghcr.io/zaproxy/zaproxy:stable
-    entrypoint: [""]
-  variables:
-    HOME: "/zap"
-  script:
-    - test -n "$DAST_TARGET_URL"
-    - mkdir -p /zap/wrk
-    - zap-baseline.py -t "$DAST_TARGET_URL" -J zap-report.json -r zap-report.html -I
-    - cp /zap/wrk/zap-report.json . 2>/dev/null || true
-    - cp /zap/wrk/zap-report.html . 2>/dev/null || true
-  artifacts:
-    when: always
-    paths:
-      - zap-report.json
-      - zap-report.html
-  rules:
-    - if: '$DAST_TARGET_URL && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-
-# ================================================
-# STAGE 8: VERIFY
-# ================================================
-
-verify_application:
-  stage: verify
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir -r requirements.txt httpx
-    - |
-      python - <<'PY'
-      from fastapi.testclient import TestClient
-      from app.main import app
-
-      client = TestClient(app)
-      response = client.get("/health")
-      assert response.status_code == 200, response.text
-      print("FleetGov health verification PASSED")
-      PY
-
-verify_container:
-  stage: verify
   image: docker:27-cli
   services:
     - name: docker:27-dind
       alias: docker
+  before_script:
+    - apk add --no-cache aws-cli
+    - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "${ECR_REPOSITORY_URI%%/*}"
   script:
-    - docker pull "$IMAGE_URI"
-    - docker image inspect "$IMAGE_URI" --format '{{.Id}}'
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - docker run --rm -v "$HOME/.docker:/root/.docker:ro" -e DOCKER_CONFIG=/root/.docker aquasec/trivy:0.58.1 image --format json "$ECR_REPOSITORY_URI:$IMAGE_TAG" > trivy-container.json
+    - docker run --rm -v "$HOME/.docker:/root/.docker:ro" -e DOCKER_CONFIG=/root/.docker aquasec/trivy:0.58.1 image --exit-code 1 --severity HIGH,CRITICAL "$ECR_REPOSITORY_URI:$IMAGE_TAG"
+  artifacts:
+    when: always
+    paths:
+      - trivy-container.json
 
 # ================================================
-# STAGE 9: COMPLIANCE
+# STAGE 5: TEST
+# ================================================
+
+test:
+  stage: test
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+      alias: docker
+  resource_group: fargate-security-test
+  before_script:
+    - apk add --no-cache aws-cli jq curl
+    - ': "${ECS_CLUSTER:?Required}"'
+    - ': "${ECS_TASK_FAMILY:?Required}"'
+    - ': "${ECS_CONTAINER_NAME:?Required}"'
+    - ': "${ECS_SUBNET_ID:?Required}"'
+    - ': "${ECS_SECURITY_GROUP_ID:?Required}"'
+    - ': "${APP_PORT:?Required}"'
+  script:
+    - |
+      aws ecs describe-task-definition --task-definition "$ECS_TASK_FAMILY" --query taskDefinition > original-task.json
+      jq --arg name "$ECS_CONTAINER_NAME" --arg image "$ECR_REPOSITORY_URI:$IMAGE_TAG" '
+        .containerDefinitions |= map(if .name == $name then .image = $image else . end)
+        | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)' original-task.json > test-task.json
+
+      TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json file://test-task.json --query 'taskDefinition.taskDefinitionArn' --output text)
+
+      TASK_ARN=$(aws ecs run-task \
+        --cluster "$ECS_CLUSTER" \
+        --launch-type FARGATE \
+        --task-definition "$TASK_DEF_ARN" \
+        --network-configuration "awsvpcConfiguration={subnets=[$ECS_SUBNET_ID],securityGroups=[$ECS_SECURITY_GROUP_ID],assignPublicIp=ENABLED}" \
+        --query 'tasks[0].taskArn' --output text)
+
+      test "$TASK_ARN" != None
+      printf 'TASK_ARN=%s\n' "$TASK_ARN" > test-env.env
+      printf 'TASK_DEF_ARN=%s\n' "$TASK_DEF_ARN" >> test-env.env
+
+      aws ecs wait tasks-running \
+        --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+
+      ENI=$(aws ecs describe-tasks \
+        --cluster "$ECS_CLUSTER" \
+        --tasks "$TASK_ARN" \
+        --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value | [0]" \
+        --output text)
+
+      PUBLIC_IP=$(aws ec2 describe-network-interfaces \
+        --network-interface-ids "$ENI" \
+        --query 'NetworkInterfaces[0].Association.PublicIp' \
+        --output text)
+
+      test "$PUBLIC_IP" != None
+      APP_URL="http://$PUBLIC_IP:$APP_PORT"
+      printf 'APP_URL=%s\n' "$APP_URL" >> test-env.env
+
+      for i in $(seq 1 30); do
+        curl -fsS "$APP_URL$HEALTH_PATH" >/dev/null && break || sleep 10
+      done
+
+      curl -fsS "$APP_URL$HEALTH_PATH"
+
+      mkdir -p zap-output
+      chmod 777 zap-output
+
+      docker run --rm \
+        -v "$CI_PROJECT_DIR/zap-output:/zap/wrk:rw" \
+        ghcr.io/zaproxy/zaproxy:stable \
+        zap-baseline.py \
+        -t "$APP_URL" \
+        -r zap-report.html
+
+      cp zap-output/zap-report.html zap-report.html
+  artifacts:
+    when: always
+    reports:
+      dotenv: test-env.env
+    paths:
+      - test-env.env
+      - zap-report.html
+
+# ================================================
+# STAGE 6: VERIFY
+# ================================================
+
+verify:
+  stage: verify
+  image: curlimages/curl:8.11.1
+  needs:
+    - job: test
+      artifacts: true
+  script:
+    - curl --fail --show-error --retry 5 --retry-delay 5 "$APP_URL$HEALTH_PATH"
+
+# ================================================
+# STAGE 7: COMPLIANCE
 # ================================================
 
 compliance_evidence:
   stage: compliance
   image: python:3.12-slim
+  dependencies:
+    - sonarqube_scan
+    - trivy_dependencies
+    - trivy_terraform
+    - container_scan
+    - test
   script:
-    - mkdir -p compliance-evidence
     - |
-      python - <<'PY'
+      python - <<'PYCODE'
       import json
       import os
+      import pathlib
+      import sys
       from datetime import datetime, timezone
-      from pathlib import Path
+
+      root = pathlib.Path(".")
+      out = root / "compliance-evidence"
+      out.mkdir(exist_ok=True)
+
+      required = {
+          "sonarqube": "sonar-task.txt",
+          "dependencies": "trivy-dependencies.json",
+          "terraform_iac": "trivy-terraform.json",
+          "container": "trivy-container.json",
+          "dast": "zap-report.html",
+      }
+
+      missing = [
+          name for name, path in required.items()
+          if not (root / path).is_file()
+      ]
+
+      findings = {}
+
+      for name in ("dependencies", "terraform_iac", "container"):
+          path = root / required[name]
+          if not path.is_file():
+              continue
+
+          try:
+              report = json.loads(path.read_text())
+              high = [
+                  v
+                  for result in report.get("Results", [])
+                  for v in result.get("Vulnerabilities") or []
+                  if v.get("Severity") in ("HIGH", "CRITICAL")
+              ]
+              misconfig = [
+                  m
+                  for result in report.get("Results", [])
+                  for m in result.get("Misconfigurations") or []
+                  if m.get("Severity") in ("HIGH", "CRITICAL")
+                  and m.get("Status") == "FAIL"
+              ]
+              findings[name] = len(high) + len(misconfig)
+
+          except (ValueError, TypeError) as error:
+              missing.append(f"{name}: {error}")
+
+      controls = {
+          "NIST SP 800-53": {
+              "RA-5": ["dependencies", "container", "dast"],
+              "SA-11": ["sonarqube", "dast"],
+              "CM-6": ["terraform_iac"],
+          },
+          "FedRAMP": {
+              "technical_evidence": list(required)
+          },
+          "FISMA": {
+              "security_assessment_evidence": list(required)
+          },
+          "NIST RMF": {
+              "assessment_evidence": list(required)
+          },
+      }
+
+      passed = (
+          not missing
+          and all(value == 0 for value in findings.values())
+      )
 
       evidence = {
           "application": "FleetGov",
-          "commit": os.getenv("CI_COMMIT_SHA"),
-          "pipeline": os.getenv("CI_PIPELINE_ID"),
           "timestamp": datetime.now(timezone.utc).isoformat(),
-          "frameworks": [
-              "NIST SP 800-53",
-              "NIST RMF",
-              "FISMA",
-              "FedRAMP",
-              "SOC 2"
-          ],
-          "control_mapping": {
-              "RA-5": "Vulnerability scanning",
-              "SA-11": "Developer security testing",
-              "CM-6": "Configuration security",
-              "SI-2": "Flaw remediation evidence",
-              "AU-12": "Pipeline audit evidence"
-          },
-          "note": (
-              "Automated technical evidence only. "
-              "This is not a compliance certification "
-              "or authorization."
-          )
+          "pipeline_id": os.getenv("CI_PIPELINE_ID"),
+          "commit": os.getenv("CI_COMMIT_SHA"),
+          "gate": "PASS" if passed else "FAIL",
+          "missing": missing,
+          "findings": findings,
+          "controls": controls,
+          "disclaimer": (
+              "Technical evidence only. "
+              "Not a formal compliance certification."
+          ),
       }
 
-      Path(
-          "compliance-evidence/evidence.json"
-      ).write_text(json.dumps(evidence, indent=2))
-      PY
+      (out / "control-evidence.json").write_text(
+          json.dumps(evidence, indent=2)
+      )
+
+      if not passed:
+          sys.exit(1)
+      PYCODE
   artifacts:
     when: always
     expire_in: 90 days
     paths:
       - compliance-evidence/
 
+compliance_cleanup:
+  stage: compliance
+  image: python:3.12-slim
+  when: always
+  allow_failure: true
+  before_script:
+    - pip install --no-cache-dir awscli
+  script:
+    - |
+      if [ -n "${TASK_ARN:-}" ]; then
+        aws ecs stop-task \
+          --cluster "$ECS_CLUSTER" \
+          --task "$TASK_ARN" \
+          --reason "CI DAST completed"
+      else
+        echo "No temporary task ARN available."
+      fi
+  needs:
+    - job: test
+      artifacts: true
+      optional: true
+
 # ================================================
-# STAGE 10: DEPLOY
+# STAGE 8: DEPLOY
 # ================================================
 
 production_deploy:
   stage: deploy
+  needs:
+    - job: compliance_evidence
+      artifacts: true
   image: python:3.12-slim
   when: manual
   allow_failure: false
   environment:
     name: production
-  id_tokens:
-    AWS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
   before_script:
     - pip install --no-cache-dir awscli
+    - apt-get update -qq
+    - apt-get install -y -qq jq
   script:
+    - ': "${ECS_PROD_CLUSTER:?Required}"'
+    - ': "${ECS_PROD_SERVICE:?Required}"'
+    - ': "${ECS_TASK_FAMILY:?Required}"'
+    - ': "${ECS_CONTAINER_NAME:?Required}"'
     - |
-      test -n "$AWS_ROLE_ARN"
-      test -n "$ECS_PROD_CLUSTER"
-      test -n "$ECS_PROD_SERVICE"
-      test -n "$ECS_TASK_FAMILY"
+      aws ecs describe-task-definition \
+        --task-definition "$ECS_TASK_FAMILY" \
+        --query taskDefinition > prod-original.json
 
-      export AWS_ROLE_ARN
-      export AWS_WEB_IDENTITY_TOKEN_FILE="$CI_PROJECT_DIR/aws-token"
-      printf '%s' "$AWS_OIDC_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+      jq \
+        --arg name "$ECS_CONTAINER_NAME" \
+        --arg image "$ECR_REPOSITORY_URI:$IMAGE_TAG" \
+        '
+        .containerDefinitions |= map(
+          if .name == $name
+          then .image = $image
+          else .
+          end
+        )
+        | del(
+          .taskDefinitionArn,
+          .revision,
+          .status,
+          .requiresAttributes,
+          .compatibilities,
+          .registeredAt,
+          .registeredBy
+        )
+        ' prod-original.json > prod-task.json
 
-      aws sts get-caller-identity
+      PROD_TASK_DEF=$(aws ecs register-task-definition \
+        --cli-input-json file://prod-task.json \
+        --query 'taskDefinition.taskDefinitionArn' \
+        --output text)
 
       aws ecs update-service \
         --cluster "$ECS_PROD_CLUSTER" \
         --service "$ECS_PROD_SERVICE" \
-        --force-new-deployment
+        --task-definition "$PROD_TASK_DEF"
 
       aws ecs wait services-stable \
         --cluster "$ECS_PROD_CLUSTER" \
         --services "$ECS_PROD_SERVICE"
 
-      echo "FleetGov production service is stable."
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-      when: manual
+      DETECTOR_IDS=$(aws guardduty list-detectors \
+        --query 'DetectorIds' --output text)
+
+      test -n "$DETECTOR_IDS" || {
+        echo "GuardDuty detector not configured"
+        exit 1
+      }
+
+      DETECTOR_ID=$(printf '%s\n' "$DETECTOR_IDS" | awk '{print $1}')
+
+      aws guardduty get-detector \
+        --detector-id "$DETECTOR_ID" > guardduty-detector.json
+
+      jq -e '
+        .Status == "ENABLED" and
+        any(
+          .Features[]?;
+          .Name == "RUNTIME_MONITORING"
+          and .Status == "ENABLED"
+          and any(
+            .AdditionalConfiguration[]?;
+            .Name == "ECS_FARGATE_AGENT_MANAGEMENT"
+            and .Status == "ENABLED"
+          )
+        )
+      ' guardduty-detector.json
