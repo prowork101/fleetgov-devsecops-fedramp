@@ -3,3 +3,8 @@ variable "enable_guardduty" {
   type        = bool
   default     = false
 }
+
+variable "name" {
+  description = "Resource naming prefix for monitoring resources"
+  type        = string
+}
