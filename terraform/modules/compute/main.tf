@@ -42,6 +42,10 @@ variable "create_service" {
   type = bool
 }
 
+variable "acm_certificate_arn" {
+  description = "ARN of the ACM certificate for the public ALB"
+  type        = string
+}
 
 # ==============================================
 # AMAZON ECR
