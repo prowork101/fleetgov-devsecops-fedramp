@@ -19,6 +19,12 @@ variable "allowed_cidrs" {
   type = list(string)
 }
 
+variable "ecs_egress_cidrs" {
+  description = "Approved IPv4 CIDR destinations for ECS HTTPS outbound traffic"
+  type        = list(string)
+  default     = []
+}
+
 # ==============================================
 # APPLICATION LOAD BALANCER SECURITY GROUP
 # ==============================================
@@ -60,7 +66,7 @@ resource "aws_security_group" "ecs" {
   description = "FleetGov ECS containers accept traffic from ALB"
   vpc_id      = var.vpc_id
 
-  # Only ALB can access ECS application
+  # Only the ALB can access the application
   ingress {
     from_port       = var.app_port
     to_port         = var.app_port
@@ -69,13 +75,17 @@ resource "aws_security_group" "ecs" {
     description     = "Application traffic from ALB"
   }
 
-  # HTTPS outbound for application dependencies
-  egress {
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "HTTPS outbound access"
+  # HTTPS access to approved destinations only
+  dynamic "egress" {
+    for_each = var.ecs_egress_cidrs
+
+    content {
+      from_port   = 443
+      to_port     = 443
+      protocol    = "tcp"
+      cidr_blocks = [egress.value]
+      description = "Approved ECS HTTPS destination"
+    }
   }
 
   lifecycle {
