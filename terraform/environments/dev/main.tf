@@ -32,6 +32,7 @@ module "compute" {
   desired_count  = var.desired_count
   image_tag      = var.image_tag
   create_service = var.create_service
+  acm_certificate_arn = var.acm_certificate_arn
 }
 
 module "monitoring" {
