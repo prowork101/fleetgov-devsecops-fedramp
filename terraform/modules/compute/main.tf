@@ -143,6 +143,10 @@ resource "aws_ecs_cluster" "main" {
 # ==============================================
 # APPLICATION LOAD BALANCER
 # ==============================================
+# trivy:ignore:AVD-AWS-0053
+# Approved design exception:
+# FleetGov requires a public ALB for HTTPS application access.
+resource "aws_lb" "app" {
 
 resource "aws_lb" "app" {
   name               = substr("${var.name}-alb", 0, 32)
