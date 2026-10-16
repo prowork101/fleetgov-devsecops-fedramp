@@ -129,9 +129,9 @@ license_compliance:
   stage: static_analysis
   image: python:3.12
   script:
-    - pip install -r requirements.txt
-    - pip install pip-licenses
-    - pip-licenses --format=json --output-file=licenses.json
+    - python -m pip install --no-cache-dir -r app/requirements.txt
+    - python -m pip install --no-cache-dir pip-licenses
+    - pip-licenses --format=json --output-file=licenses.json --output-file=licenses.json
   artifacts:
     when: always
     paths:
