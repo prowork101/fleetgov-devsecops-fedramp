@@ -45,19 +45,6 @@ resource "aws_security_group" "alb" {
     cidr_blocks = var.allowed_cidrs
     description = "HTTPS application traffic"
   }
-
-  # ALB forwards requests to ECS containers
-  egress {
-    from_port       = var.app_port
-    to_port         = var.app_port
-    protocol        = "tcp"
-    security_groups = [aws_security_group.ecs.id]
-    description     = "Application traffic to ECS"
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
 }
 
 # ==============================================
@@ -90,6 +77,17 @@ resource "aws_security_group" "ecs" {
   lifecycle {
     create_before_destroy = true
   }
+
+resource "aws_security_group_rule" "alb_to_ecs" {
+  type                     = "egress"
+  security_group_id        = aws_security_group.alb.id
+  source_security_group_id = aws_security_group.ecs.id
+
+  from_port   = var.app_port
+  to_port     = var.app_port
+  protocol    = "tcp"
+
+  description = "ALB outbound traffic to ECS application"
 }
 
 # ==============================================
