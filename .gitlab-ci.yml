@@ -120,8 +120,9 @@ dependency_audit:
   stage: static_analysis
   image: python:3.12
   script:
-    - pip install pip-audit
-    - pip-audit -r requirements.txt
+    - python -m pip install --no-cache-dir pip-audit
+    - test -f app/requirements.txt
+    - pip-audit -r app/requirements.txt
 
 # Software license inventory
 license_compliance:
