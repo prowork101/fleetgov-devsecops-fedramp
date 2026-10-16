@@ -167,15 +167,16 @@ container_build:
 # ================================================
 # STAGE 4: UNIT TEST
 # ================================================
-
 unit_testing:
   stage: unit_test
   image: python:3.12
+  variables:
+    PYTHONPATH: "$CI_PROJECT_DIR"
   script:
     - pip install --no-cache-dir -r app/requirements.txt
-    - pip install --no-cache-dir pytest pytest-cov
+    - pip install --no-cache-dir pytest pytest-cov httpx
     - |
-      pytest -q \
+      python -m pytest app/tests -q \
         --junitxml=unit-test-results.xml \
         --cov=app \
         --cov-report=xml:coverage.xml
