@@ -71,15 +71,20 @@ variables:
 # STAGE 1: COMMIT
 # ================================================
 
+# ================================================
+# STAGE 1: COMMIT
+# ================================================
+
 source_control:
   stage: commit
   image: alpine:3.20
   script:
-    - echo "Validating repository"
+    - echo "Validating FleetGov repository"
     - test -n "$CI_COMMIT_SHA"
-    - test -f requirements.txt
-    - test -f Dockerfile
+    - test -f app/requirements.txt
+    - test -f app/Dockerfile
     - test -d "$TF_ROOT"
+    - echo "Repository validation passed"
 
 # ================================================
 # STAGE 2: STATIC ANALYSIS
