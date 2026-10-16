@@ -1,434 +1,359 @@
 
+# ================================================
+# GITLAB DEVSECOPS CI/CD PIPELINE
+# 6 CI STAGES + 4 CD STAGES
+# ================================================
+
 stages:
-  - validate       # Stage 1
-  - scan           # Stage 2
-  - build          # Stage 3
-  - security       # Stage 4
-  - test           # Stage 5
-  - verify         # Stage 6
-  - compliance     # Stage 7
-  - deploy         # Stage 8
+  # CONTINUOUS INTEGRATION
+  - commit
+  - static_analysis
+  - build
+  - unit_test
+  - container_scan
+  - artifact_repository
+
+  # CONTINUOUS DELIVERY
+  - configuration
+  - deployment
+  - dynamic_analysis
+  - monitoring
+
+# ================================================
+# GITLAB SECURITY TEMPLATES
+# ================================================
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+  - template: Jobs/Dependency-Scanning.v2.gitlab-ci.yml
+    inputs:
+      stage: static_analysis
+      resolution_jobs_stage: static_analysis
+
+  - template: Security/DAST.gitlab-ci.yml
+
+# ================================================
+# GLOBAL CONFIGURATION
+# ================================================
 
 variables:
-  TF_ROOT: "terraform"
+  APP_RUNTIME: "python:3.12"
   AWS_DEFAULT_REGION: "us-east-1"
+  TF_ROOT: "terraform/environments/dev"
+  DEPLOY_ENV: "dev"
+
+  IMAGE_NAME: "$CI_REGISTRY_IMAGE"
+  IMAGE_TAG: "$CI_COMMIT_SHA"
   IMAGE_URI: "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
-  DOCKER_HOST: "tcp://docker:2375"
-  DOCKER_TLS_CERTDIR: ""
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
-workflow:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
-      when: never
-    - if: '$CI_COMMIT_BRANCH'
+  AST_ENABLE_MR_PIPELINES: "false"
+  DS_SKIP_IF_NO_SUPPORTED_FILES: "true"
+  SECURE_LOG_LEVEL: "info"
 
-# ================================================
-# STAGE 1: VALIDATE
-# ================================================
+  SECRET_DETECTION_HISTORIC_SCAN: "false"
 
-terraform_validate:
-  stage: validate
-  image:
-    name: hashicorp/terraform:1.9.8
-    entrypoint: [""]
-  script:
-    - cd "$TF_ROOT"
-    - terraform fmt -check -recursive
-    - |
-      for dir in bootstrap environments/dev environments/test environments/prod; do
-        terraform -chdir="$dir" init -backend=false -input=false
-        terraform -chdir="$dir" validate -no-color
-      done
+  DAST_WEBSITE: "$APP_URL"
+  DAST_FULL_SCAN_ENABLED: "false"
 
-application_validate:
-  stage: validate
-  image: python:3.12-slim
-  script:
-    - python -m compileall -q app
-    - pip install --no-cache-dir -r app/requirements.txt
-    - pip check
+  DOCKER_HOST: "tcp://docker:2376"
+  DOCKER_TLS_CERTDIR: "/certs"
+  DOCKER_TLS_VERIFY: "1"
+  DOCKER_CERT_PATH: "/certs/client"
 
 # ================================================
-# STAGE 2: SCAN
+# CONTINUOUS INTEGRATION (CI)
 # ================================================
 
-trivy_dependencies:
-  stage: scan
-  image:
-    name: aquasec/trivy:0.76.0
-    entrypoint: [""]
-  script:
-    - trivy fs --scanners vuln --format json --output trivy-dependencies.json .
-    - trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
-  artifacts:
-    when: always
-    expire_in: 90 days
-    paths:
-      - trivy-dependencies.json
+# ================================================
+# STAGE 1: COMMIT
+# ================================================
 
-trivy_terraform:
-  stage: scan
-  image:
-    name: aquasec/trivy:0.76.0
-    entrypoint: [""]
+source_control:
+  stage: commit
+  image: alpine:3.20
   script:
-    - trivy --version
+    - echo "Validating repository"
+    - test -n "$CI_COMMIT_SHA"
+    - test -f requirements.txt
+    - test -f Dockerfile
     - test -d "$TF_ROOT"
-    - trivy config --format json --output trivy-terraform.json "$TF_ROOT"
-    - test -s trivy-terraform.json
-    - trivy config --severity HIGH,CRITICAL --exit-code 1 "$TF_ROOT"
-  artifacts:
-    when: always
-    expire_in: 90 days
-    paths:
-      - trivy-terraform.json
 
-sast_scan:
-  stage: scan
-  image: python:3.12-slim
+# ================================================
+# STAGE 2: STATIC ANALYSIS
+# ================================================
+
+# GitLab SAST template
+sast:
+  stage: static_analysis
+
+semgrep-sast:
+  stage: static_analysis
+
+# GitLab Secret Detection template
+.secret-analyzer:
+  stage: static_analysis
+
+secret_detection:
+  stage: static_analysis
+
+# Dependency scanning is configured through
+# the GitLab template include inputs.
+
+# Python code quality
+static_code_analysis:
+  stage: static_analysis
+  image: python:3.12
   script:
-    - pip install --no-cache-dir bandit==1.8.3
-    - bandit -r app -x app/tests -ll -f json -o sast-report.json
-    - bandit -r app -x app/tests -ll -f txt
+    - pip install ruff
+    - ruff check .
+
+# Python dependency vulnerability gate
+dependency_audit:
+  stage: static_analysis
+  image: python:3.12
+  script:
+    - pip install pip-audit
+    - pip-audit -r requirements.txt
+
+# Software license inventory
+license_compliance:
+  stage: static_analysis
+  image: python:3.12
+  script:
+    - pip install -r requirements.txt
+    - pip install pip-licenses
+    - pip-licenses --format=json --output-file=licenses.json
   artifacts:
     when: always
-    expire_in: 90 days
     paths:
-      - sast-report.json
+      - licenses.json
+    expire_in: 30 days
+
+# Terraform source code security
+terraform_security:
+  stage: static_analysis
+  image:
+    name: aquasec/trivy:0.76.0
+    entrypoint: [""]
+  script:
+    - trivy config "$TF_ROOT"
+        --severity HIGH,CRITICAL
+        --exit-code 1
+        --format json
+        --output terraform-security.json
+  artifacts:
+    when: always
+    paths:
+      - terraform-security.json
+    expire_in: 30 days
 
 # ================================================
 # STAGE 3: BUILD
 # ================================================
 
-build:
+application_build:
+  stage: build
+  image: python:3.12
+  script:
+    - python --version
+    - pip install -r requirements.txt
+    - python -m compileall -q .
+    - pip wheel -r requirements.txt -w dist/
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 7 days
+
+container_build:
   stage: build
   image: docker:27-cli
   services:
     - name: docker:27-dind
       alias: docker
-      command: ["--tls=false"]
   script:
-    - docker info
-    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
-    - docker build --pull -t "$IMAGE_URI" .
-    - docker push "$IMAGE_URI"
+    - docker build -t "$IMAGE_URI" .
+    - docker save "$IMAGE_URI" -o image.tar
+  artifacts:
+    paths:
+      - image.tar
+    expire_in: 1 day
 
 # ================================================
-# STAGE 4: SECURITY
+# STAGE 4: UNIT TEST
 # ================================================
 
-container_scan:
-  stage: security
+unit_testing:
+  stage: unit_test
+  image: python:3.12
+  script:
+    - pip install -r requirements.txt
+    - pip install pytest pytest-cov
+    - pytest -q
+        --junitxml=unit-test-results.xml
+        --cov=.
+        --cov-report=xml:coverage.xml
+  artifacts:
+    when: always
+    reports:
+      junit: unit-test-results.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    paths:
+      - unit-test-results.xml
+      - coverage.xml
+    expire_in: 30 days
+
+# ================================================
+# STAGE 5: CONTAINER SCAN
+# ================================================
+
+container_scanning:
+  stage: container_scan
   image:
     name: aquasec/trivy:0.76.0
     entrypoint: [""]
-  variables:
-    TRIVY_USERNAME: "$CI_REGISTRY_USER"
-    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+  needs:
+    - job: container_build
+      artifacts: true
   script:
-    - trivy image --format json --output trivy-container.json "$IMAGE_URI"
-    - trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_URI"
+    - trivy image
+        --input image.tar
+        --severity HIGH,CRITICAL
+        --exit-code 1
+        --format json
+        --output container-scan.json
   artifacts:
     when: always
-    expire_in: 90 days
     paths:
-      - trivy-container.json
+      - container-scan.json
+    expire_in: 30 days
 
 # ================================================
-# STAGE 5: TEST
+# STAGE 6: ARTIFACT REPOSITORY
 # ================================================
 
-application_tests:
-  stage: test
-  image: python:3.12-slim
-  script:
-    - pip install --no-cache-dir -r app/requirements.txt
-    - pip install --no-cache-dir pytest httpx
-    - python -m pytest app/tests -q --junitxml=unit-test-results.xml
-  artifacts:
-    when: always
-    expire_in: 90 days
-    reports:
-      junit: unit-test-results.xml
-    paths:
-      - unit-test-results.xml
-
-dast_scan:
-  stage: test
+artifact_repository:
+  stage: artifact_repository
   image: docker:27-cli
   services:
     - name: docker:27-dind
       alias: docker
-      command: ["--tls=false"]
+  needs:
+    - job: container_build
+      artifacts: true
+    - job: container_scanning
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
-    - docker network create fleetgov-ci
-    - docker run -d --name fleetgov-app --network fleetgov-ci "$IMAGE_URI"
+    - docker load -i image.tar
     - |
-      for i in $(seq 1 30); do
-        if docker run --rm --network fleetgov-ci python:3.12-alpine \
-          python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"; then
-          break
-        fi
-        sleep 2
-      done
-    - |
-      docker run --rm --network fleetgov-ci python:3.12-alpine \
-        python -c "import urllib.request; urllib.request.urlopen('http://fleetgov-app:8000/health', timeout=3)"
-    - |
-      docker run --rm --network fleetgov-ci \
-        --user zap \
-        -v "$CI_PROJECT_DIR:/zap/wrk:rw" \
-        ghcr.io/zaproxy/zaproxy:stable \
-        zap-baseline.py \
-        -t http://fleetgov-app:8000 \
-        -J zap-report.json \
-        -r zap-report.html \
-        -I
-    - test -s zap-report.json
-  after_script:
-    - docker rm -f fleetgov-app 2>/dev/null || true
-    - docker network rm fleetgov-ci 2>/dev/null || true
+      echo "$CI_REGISTRY_PASSWORD" |
+      docker login "$CI_REGISTRY" \
+        -u "$CI_REGISTRY_USER" \
+        --password-stdin
+    - docker push "$IMAGE_URI"
+
+# ================================================
+# CONTINUOUS DELIVERY (CD)
+# ================================================
+
+# ================================================
+# STAGE 1: CONFIGURATION
+# ================================================
+
+terraform_configuration:
+  stage: configuration
+  image:
+    name: hashicorp/terraform:1.9
+    entrypoint: [""]
+  script:
+    - cd "$TF_ROOT"
+    - terraform init -input=false
+    - terraform fmt -check
+    - terraform validate
+    - terraform plan -input=false -out=tfplan
   artifacts:
-    when: always
-    expire_in: 90 days
     paths:
-      - zap-report.json
-      - zap-report.html
+      - $TF_ROOT/tfplan
+    expire_in: 1 day
+    access: developer
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 # ================================================
-# STAGE 6: VERIFY
+# STAGE 2: DEPLOYMENT
 # ================================================
 
-verify_application:
-  stage: verify
-  image: python:3.12-slim
+terraform_deployment:
+  stage: deployment
+  image:
+    name: hashicorp/terraform:1.9
+    entrypoint: [""]
+  needs:
+    - job: terraform_configuration
+      artifacts: true
+    - job: artifact_repository
   script:
-    - pip install --no-cache-dir -r app/requirements.txt
-    - pip install --no-cache-dir httpx
-    - |
-      python - <<'PY'
-      from fastapi.testclient import TestClient
-      from app.main import app
-
-      client = TestClient(app)
-
-      for path in (
-          "/",
-          "/health",
-          "/ready",
-          "/api/aircraft",
-          "/api/summary",
-      ):
-          response = client.get(path)
-          assert response.status_code == 200, (
-              f"{path}: {response.status_code}"
-          )
-
-      print("FleetGov application verification passed")
-      PY
-
-# ================================================
-# STAGE 7: COMPLIANCE
-# ================================================
-
-compliance_evidence:
-  stage: compliance
-  image: python:3.12-slim
-  dependencies:
-    - trivy_dependencies
-    - trivy_terraform
-    - sast_scan
-    - container_scan
-    - application_tests
-    - dast_scan
-  script:
-    - mkdir -p compliance-evidence
-    - |
-      python - <<'PY'
-      import json
-      import os
-      import pathlib
-      import shutil
-      import sys
-      from datetime import datetime, timezone
-
-      files = {
-          "dependencies": "trivy-dependencies.json",
-          "terraform_iac": "trivy-terraform.json",
-          "sast": "sast-report.json",
-          "container": "trivy-container.json",
-          "dast": "zap-report.json",
-          "unit_tests": "unit-test-results.xml",
-      }
-
-      missing = [
-          name for name, filename in files.items()
-          if not pathlib.Path(filename).is_file()
-          or not pathlib.Path(filename).stat().st_size
-      ]
-
-      invalid = []
-      findings = {}
-
-      for name in ("dependencies", "terraform_iac", "container"):
-          if name in missing:
-              continue
-
-          try:
-              data = json.loads(
-                  pathlib.Path(files[name]).read_text()
-              )
-
-              findings[name] = sum(
-                  1
-                  for result in data.get("Results", [])
-                  for issue in (
-                      (result.get("Vulnerabilities") or [])
-                      + (result.get("Misconfigurations") or [])
-                  )
-                  if issue.get("Severity") in ("HIGH", "CRITICAL")
-                  and issue.get("Status", "FAIL") == "FAIL"
-              )
-          except (ValueError, TypeError) as exc:
-              invalid.append(f"{name}: {exc}")
-
-      for name in ("sast", "dast"):
-          if name in missing:
-              continue
-
-          try:
-              json.loads(pathlib.Path(files[name]).read_text())
-          except ValueError as exc:
-              invalid.append(f"{name}: {exc}")
-
-      if "unit_tests" not in missing:
-          try:
-              import xml.etree.ElementTree as ET
-              ET.parse(files["unit_tests"])
-          except ET.ParseError as exc:
-              invalid.append(f"unit_tests: {exc}")
-
-      passed = (
-          not missing
-          and not invalid
-          and all(count == 0 for count in findings.values())
-      )
-
-      evidence = {
-          "application": "FleetGov",
-          "timestamp": datetime.now(timezone.utc).isoformat(),
-          "pipeline_id": os.getenv("CI_PIPELINE_ID"),
-          "commit": os.getenv("CI_COMMIT_SHA"),
-          "result": "PASS" if passed else "FAIL",
-          "missing": missing,
-          "invalid": invalid,
-          "high_critical_trivy_findings": findings,
-          "evidence_files": files,
-          "control_references": [
-              "NIST SP 800-53 RA-5",
-              "NIST SP 800-53 SA-11",
-              "NIST SP 800-53 CM-6",
-          ],
-          "note": (
-              "Technical pipeline evidence only. "
-              "Not FedRAMP or FISMA certification."
-          ),
-      }
-
-      output = pathlib.Path(
-          "compliance-evidence/control-evidence.json"
-      )
-      output.write_text(json.dumps(evidence, indent=2))
-
-      for filename in files.values():
-          source = pathlib.Path(filename)
-          if source.is_file():
-              shutil.copy2(source, "compliance-evidence")
-
-      if not passed:
-          sys.exit(1)
-      PY
-  artifacts:
-    when: always
-    expire_in: 90 days
-    paths:
-      - compliance-evidence/
-
-# ================================================
-# STAGE 8: DEPLOY
-# ================================================
-
-production_deploy:
-  stage: deploy
-  image: docker:27-cli
-  services:
-    - name: docker:27-dind
-      alias: docker
-      command: ["--tls=false"]
+    - cd "$TF_ROOT"
+    - terraform init -input=false
+    - terraform apply -input=false tfplan
   environment:
-    name: production
-  resource_group: fleetgov-production
-  id_tokens:
-    AWS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
-  before_script:
-    - apk add --no-cache aws-cli jq
-    - ': "${AWS_ROLE_ARN:?Configure AWS_ROLE_ARN}"'
-    - ': "${ECR_REPOSITORY_URI:?Configure ECR_REPOSITORY_URI}"'
-    - ': "${ECS_PROD_CLUSTER:?Configure ECS_PROD_CLUSTER}"'
-    - ': "${ECS_PROD_SERVICE:?Configure ECS_PROD_SERVICE}"'
-    - ': "${ECS_TASK_FAMILY:?Configure ECS_TASK_FAMILY}"'
-    - ': "${ECS_CONTAINER_NAME:?Configure ECS_CONTAINER_NAME}"'
-    - export AWS_WEB_IDENTITY_TOKEN_FILE="$CI_PROJECT_DIR/aws-oidc-token"
-    - printf '%s' "$AWS_OIDC_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
-    - aws sts get-caller-identity
+    name: development
+  resource_group: terraform-development
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+# Manual production approval gate
+# Approval only; not a production deploy job.
+production_approval:
+  stage: deployment
+  image: alpine:3.20
   script:
-    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
-    - docker pull "$IMAGE_URI"
-    - docker tag "$IMAGE_URI" "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA"
-    - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login -u AWS --password-stdin "${ECR_REPOSITORY_URI%%/*}"
-    - docker push "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA"
-    - aws ecs describe-task-definition --task-definition "$ECS_TASK_FAMILY" --query taskDefinition > original-task.json
-    - |
-      jq --arg name "$ECS_CONTAINER_NAME" \
-         --arg image "$ECR_REPOSITORY_URI:$CI_COMMIT_SHA" '
-        .containerDefinitions |= map(
-          if .name == $name
-          then .image = $image
-          else .
-          end
-        )
-        | del(
-            .taskDefinitionArn,
-            .revision,
-            .status,
-            .requiresAttributes,
-            .compatibilities,
-            .registeredAt,
-            .registeredBy,
-            .deregisteredAt,
-            .faultInjectionEnabled
-          )
-      ' original-task.json > updated-task.json
-    - |
-      TASK_DEF_ARN=$(aws ecs register-task-definition \
-        --cli-input-json file://updated-task.json \
-        --query 'taskDefinition.taskDefinitionArn' \
-        --output text)
-
-      aws ecs update-service \
-        --cluster "$ECS_PROD_CLUSTER" \
-        --service "$ECS_PROD_SERVICE" \
-        --task-definition "$TASK_DEF_ARN"
-
-      aws ecs wait services-stable \
-        --cluster "$ECS_PROD_CLUSTER" \
-        --services "$ECS_PROD_SERVICE"
+    - echo "Production release approved"
+    - echo "Production deployment requires its own job"
+  environment:
+    name: production-approval
+  when: manual
+  allow_failure: false
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       when: manual
       allow_failure: false
     - when: never
+
+# ================================================
+# STAGE 3: DYNAMIC ANALYSIS
+# ================================================
+
+# GitLab DAST template
+dast:
+  stage: dynamic_analysis
+  variables:
+    DAST_WEBSITE: "$APP_URL"
+    DAST_FULL_SCAN_ENABLED: "false"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: on_success
+    - when: never
+
+# ================================================
+# STAGE 4: MONITORING
+# ================================================
+
+monitoring_verification:
+  stage: monitoring
+  image: alpine:3.20
+  script:
+    - apk add --no-cache curl
+    - test -n "$APP_URL"
+    - curl --fail --retry 5
+        --retry-delay 10 "$APP_URL"
+    - echo "Application health check passed"
+    - echo "CloudWatch verification requires AWS API checks"
+  artifacts:
+    when: always
+    expire_in: 30 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
