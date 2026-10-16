@@ -145,15 +145,14 @@ terraform_security:
     name: aquasec/trivy:0.76.0
     entrypoint: [""]
   script:
-    - trivy config "$TF_ROOT"
-        --severity HIGH,CRITICAL
-        --exit-code 1
-        --format json
-        --output terraform-security.json
+    - |
+      trivy config "$TF_ROOT" \
+        --severity HIGH,CRITICAL \
+        --exit-code 1 \
+        --format table
+
   artifacts:
     when: always
-    paths:
-      - terraform-security.json
     expire_in: 30 days
 
 # ================================================
