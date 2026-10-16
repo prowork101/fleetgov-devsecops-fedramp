@@ -1,3 +1,4 @@
+
 # ==============================================
 # VARIABLES
 # ==============================================
@@ -64,7 +65,6 @@ resource "aws_ecr_repository" "app" {
   }
 }
 
-
 # ==============================================
 # AMAZON CLOUDWATCH
 # ==============================================
@@ -73,7 +73,6 @@ resource "aws_cloudwatch_log_group" "app" {
   name              = "/ecs/${var.name}"
   retention_in_days = 30
 }
-
 
 # ==============================================
 # IAM EXECUTION ROLE
@@ -104,7 +103,6 @@ resource "aws_iam_role_policy_attachment" "execution" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-
 # ==============================================
 # IAM TASK ROLE
 # ==============================================
@@ -129,7 +127,6 @@ resource "aws_iam_role" "task" {
   })
 }
 
-
 # ==============================================
 # AMAZON ECS CLUSTER
 # ==============================================
@@ -142,7 +139,6 @@ resource "aws_ecs_cluster" "main" {
     value = "enabled"
   }
 }
-
 
 # ==============================================
 # APPLICATION LOAD BALANCER
@@ -160,7 +156,6 @@ resource "aws_lb" "app" {
   enable_deletion_protection = false
 }
 
-
 # ==============================================
 # SUBNET DATA SOURCE
 # ==============================================
@@ -168,7 +163,6 @@ resource "aws_lb" "app" {
 data "aws_subnet" "first" {
   id = var.subnet_ids[0]
 }
-
 
 # ==============================================
 # LOAD BALANCER TARGET GROUP
@@ -187,9 +181,26 @@ resource "aws_lb_target_group" "app" {
   }
 }
 
+# ==============================================
+# HTTPS LISTENER - PORT 443
+# ==============================================
+
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.app.arn
+  port              = 443
+  protocol          = "HTTPS"
+
+  certificate_arn = var.acm_certificate_arn
+  ssl_policy      = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
+  }
+}
 
 # ==============================================
-# LOAD BALANCER LISTENER
+# HTTP LISTENER - REDIRECT TO HTTPS
 # ==============================================
 
 resource "aws_lb_listener" "http" {
@@ -198,18 +209,21 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.app.arn
+    type = "redirect"
+
+    redirect {
+      port        = "443"
+      protocol    = "HTTPS"
+      status_code = "HTTP_301"
+    }
   }
 }
-
 
 # ==============================================
 # AWS REGION
 # ==============================================
 
 data "aws_region" "current" {}
-
 
 # ==============================================
 # ECS FARGATE TASK DEFINITION
@@ -252,7 +266,6 @@ resource "aws_ecs_task_definition" "app" {
   ])
 }
 
-
 # ==============================================
 # ECS FARGATE SERVICE
 # ==============================================
@@ -280,10 +293,9 @@ resource "aws_ecs_service" "app" {
   }
 
   depends_on = [
-    aws_lb_listener.http
+    aws_lb_listener.https
   ]
 }
-
 
 # ==============================================
 # OUTPUTS
