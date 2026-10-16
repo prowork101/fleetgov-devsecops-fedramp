@@ -45,6 +45,10 @@ resource "aws_security_group" "alb" {
     cidr_blocks = var.allowed_cidrs
     description = "HTTPS application traffic"
   }
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # ==============================================
@@ -56,7 +60,7 @@ resource "aws_security_group" "ecs" {
   description = "FleetGov ECS containers accept traffic from ALB"
   vpc_id      = var.vpc_id
 
-  # Only the ALB can access the application
+  # Only ALB can access ECS application
   ingress {
     from_port       = var.app_port
     to_port         = var.app_port
@@ -65,7 +69,7 @@ resource "aws_security_group" "ecs" {
     description     = "Application traffic from ALB"
   }
 
-  # HTTPS outbound access for application dependencies
+  # HTTPS outbound for application dependencies
   egress {
     from_port   = 443
     to_port     = 443
@@ -77,6 +81,11 @@ resource "aws_security_group" "ecs" {
   lifecycle {
     create_before_destroy = true
   }
+}
+
+# ==============================================
+# ALB TO ECS OUTBOUND RULE
+# ==============================================
 
 resource "aws_security_group_rule" "alb_to_ecs" {
   type                     = "egress"
