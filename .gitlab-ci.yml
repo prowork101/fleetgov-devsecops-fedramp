@@ -1,7 +1,8 @@
 
 # ================================================
-# FLEETGOV GITLAB DEVSECOPS CI/CD PIPELINE
+# FLEETGOV FEDRAMP DEVSECOPS CI/CD PIPELINE
 # 6 CI STAGES + 4 CD STAGES
+# FedRAMP Moderate-Aligned Demonstration
 # ================================================
 
 stages:
@@ -38,7 +39,6 @@ include:
 
 variables:
   APP_RUNTIME: "python:3.12"
-  AWS_DEFAULT_REGION: "us-east-1"
   TF_ROOT: "terraform/environments/dev"
   DEPLOY_ENV: "dev"
 
@@ -127,10 +127,15 @@ terraform_security:
   script:
     - |
       trivy config "$TF_ROOT" \
-        --ignorefile .trivyignore.yaml \
         --severity HIGH,CRITICAL \
         --exit-code 1 \
-        --format table
+        --format json \
+        --output terraform-security.json
+  artifacts:
+    when: always
+    paths:
+      - terraform-security.json
+    expire_in: 30 days
 
 # ================================================
 # STAGE 3: BUILD
@@ -168,6 +173,7 @@ container_build:
 # ================================================
 # STAGE 4: UNIT TEST
 # ================================================
+
 unit_testing:
   stage: unit_test
   image: python:3.12
@@ -247,116 +253,126 @@ artifact_repository:
 # STAGE 1: CONFIGURATION
 # ================================================
 
-terraform_bootstrap:
-  stage: configuration
-
-  # ===== START: UPDATED IMAGE =====
-  image:
-    name: public.ecr.aws/aws-cli/aws-cli:latest
-    entrypoint: [""]
-  # ===== END: UPDATED IMAGE =====
-
-  script:
-    - |
-      set -eu
-
-      : "${TF_STATE_BUCKET:?TF_STATE_BUCKET is required}"
-      : "${AWS_DEFAULT_REGION:?AWS_DEFAULT_REGION is required}"
-
-      if aws s3api head-bucket \
-        --bucket "$TF_STATE_BUCKET" 2>/dev/null; then
-        echo "Terraform backend bucket exists"
-      else
-        echo "Creating Terraform S3 backend"
-
-        if [ "$AWS_DEFAULT_REGION" = "us-east-1" ]; then
-          aws s3api create-bucket \
-            --bucket "$TF_STATE_BUCKET" \
-            --region "$AWS_DEFAULT_REGION"
-        else
-          aws s3api create-bucket \
-            --bucket "$TF_STATE_BUCKET" \
-            --region "$AWS_DEFAULT_REGION" \
-            --create-bucket-configuration \
-            LocationConstraint="$AWS_DEFAULT_REGION"
-        fi
-      fi
-
-      aws s3api put-public-access-block \
-        --bucket "$TF_STATE_BUCKET" \
-        --public-access-block-configuration \
-        BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-
-      aws s3api put-bucket-versioning \
-        --bucket "$TF_STATE_BUCKET" \
-        --versioning-configuration Status=Enabled
-
-      aws s3api put-bucket-encryption \
-        --bucket "$TF_STATE_BUCKET" \
-        --server-side-encryption-configuration \
-        '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
-
-
-# ==================================================
-# JOB 2: TERRAFORM CONFIGURATION
-# ==================================================
-
 terraform_configuration:
   stage: configuration
-
-  needs:
-    - job: terraform_bootstrap
-
   image:
     name: hashicorp/terraform:1.9
     entrypoint: [""]
-
   script:
     - cd "$TF_ROOT"
-    - terraform init -input=false -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$TF_STATE_KEY" -backend-config="region=$AWS_DEFAULT_REGION"
+    - terraform init -backend=false -input=false
     - terraform validate
-    - terraform plan -input=false -out=tfplan
+    - echo "Terraform configuration validation passed"
 
+# ================================================
+# FEDRAMP CONTROL MAPPING
+# ================================================
+
+fedramp_control_mapping:
+  stage: configuration
+  image: python:3.12
+  script:
+    - mkdir -p compliance
+    - |
+      python - <<'PY'
+      import json
+      import os
+      from datetime import datetime, timezone
+
+      controls = [
+          {
+              "control": "SA-11",
+              "family": "System and Services Acquisition",
+              "evidence": "SAST, unit testing, and DAST",
+          },
+          {
+              "control": "RA-5",
+              "family": "Risk Assessment",
+              "evidence": "Dependency, IaC, and container scans",
+          },
+          {
+              "control": "CM-2",
+              "family": "Configuration Management",
+              "evidence": "Terraform configuration validation",
+          },
+          {
+              "control": "CM-3",
+              "family": "Configuration Management",
+              "evidence": "Git commit history and release approval",
+          },
+          {
+              "control": "SI-2",
+              "family": "System and Information Integrity",
+              "evidence": "Vulnerability findings and remediation workflow",
+          },
+          {
+              "control": "CA-7",
+              "family": "Assessment, Authorization, and Monitoring",
+              "evidence": "Continuous monitoring evidence collection",
+          },
+          {
+              "control": "AU-6",
+              "family": "Audit and Accountability",
+              "evidence": "Pipeline execution records",
+          },
+      ]
+
+      report = {
+          "project": "FleetGov",
+          "alignment": "FedRAMP Moderate demonstration",
+          "standard": "NIST SP 800-53 Rev. 5",
+          "generated_at": datetime.now(timezone.utc).isoformat(),
+          "commit": os.getenv("CI_COMMIT_SHA"),
+          "note": "Evidence mapping only; control implementation and effectiveness are not assessed.",
+          "controls": controls,
+      }
+
+      with open("compliance/control-mapping.json", "w") as f:
+          json.dump(report, f, indent=2)
+      PY
   artifacts:
-    name: "terraform-plan-$CI_COMMIT_SHORT_SHA"
     paths:
-      - $TF_ROOT/tfplan
-    expire_in: 1 day
+      - compliance/control-mapping.json
+    expire_in: 30 days
 
 # ================================================
 # STAGE 2: DEPLOYMENT
 # ================================================
 
-terraform_deployment:
+deployment_demonstration:
   stage: deployment
-  image:
-    name: hashicorp/terraform:1.9
-    entrypoint: [""]
-  needs:
-    - job: terraform_configuration
-      artifacts: true
-    - job: artifact_repository
+  image: alpine:3.20
   script:
-    - cd "$TF_ROOT"
-    - terraform init -input=false
-    - terraform apply -input=false tfplan
-  environment:
-    name: development
-  resource_group: terraform-development
+    - mkdir -p compliance
+    - |
+      {
+        echo "FleetGov Release Evidence"
+        echo "Commit: $CI_COMMIT_SHA"
+        echo "Pipeline: $CI_PIPELINE_ID"
+        echo "Environment: $DEPLOY_ENV"
+        echo "Container: $IMAGE_URI"
+        echo "Release status: Demonstration only"
+        echo "Cloud deployment executed: No"
+      } > compliance/release-evidence.txt
+    - cat compliance/release-evidence.txt
+  artifacts:
+    paths:
+      - compliance/release-evidence.txt
+    expire_in: 30 days
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
 
 # ================================================
 # MANUAL PRODUCTION APPROVAL
 # ================================================
 
-# Informational approval only.
-# No production deployment is configured.
 production_approval:
   stage: deployment
   image: alpine:3.20
   script:
-    - echo "Production release approval recorded; no production deployment is configured"
+    - echo "Manual production approval acknowledged"
+    - echo "No production deployment is configured"
   environment:
     name: production-approval
   rules:
@@ -375,7 +391,7 @@ dast:
     DAST_WEBSITE: "$APP_URL"
     DAST_FULL_SCAN_ENABLED: "false"
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $APP_URL'
       when: on_success
     - when: never
 
@@ -383,15 +399,55 @@ dast:
 # STAGE 4: MONITORING
 # ================================================
 
-monitoring_verification:
+fedramp_evidence_collection:
   stage: monitoring
-  image: alpine:3.20
+  image: python:3.12
   script:
-    - apk add --no-cache curl
-    - test -n "$APP_URL"
+    - mkdir -p compliance
     - |
-      curl --fail --retry 5 --retry-delay 10 "$APP_URL"
-    - echo "Application availability check passed"
-    - echo "CloudWatch verification requires separate AWS API checks"
+      python - <<'PY'
+      import json
+      import os
+      from datetime import datetime, timezone
+
+      report = {
+          "project": "FleetGov",
+          "framework": "FedRAMP Moderate-aligned demonstration",
+          "standard": "NIST SP 800-53 Rev. 5",
+          "generated_at": datetime.now(timezone.utc).isoformat(),
+          "pipeline_id": os.getenv("CI_PIPELINE_ID"),
+          "commit": os.getenv("CI_COMMIT_SHA"),
+          "evidence": {
+              "source_control": "GitLab commit and pipeline records",
+              "sast": "GitLab SAST results",
+              "dependency_scanning": "GitLab dependency scanning and pip-audit",
+              "secret_detection": "GitLab secret detection",
+              "iac_security": "Trivy Terraform configuration scan",
+              "container_security": "Trivy image scan",
+              "unit_testing": "JUnit and coverage reports",
+              "configuration": "Terraform validate",
+              "change_approval": "Manual approval job, if executed",
+              "dynamic_analysis": "DAST, only if APP_URL is configured",
+          },
+          "limitations": [
+              "No AWS resources provisioned",
+              "No deployed infrastructure assessed",
+              "No live cloud monitoring performed",
+              "Evidence descriptions are not proof of control effectiveness",
+              "Not a FedRAMP authorization or assessment",
+          ],
+      }
+
+      with open("compliance/fedramp-evidence.json", "w") as f:
+          json.dump(report, f, indent=2)
+      PY
+    - cat compliance/fedramp-evidence.json
+  artifacts:
+    when: always
+    paths:
+      - compliance/fedramp-evidence.json
+    expire_in: 90 days
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
+
