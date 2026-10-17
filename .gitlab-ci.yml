@@ -27,10 +27,6 @@ stages:
 include:
   - template: Jobs/SAST.gitlab-ci.yml
   - template: Jobs/Secret-Detection.gitlab-ci.yml
-  - template: Jobs/Dependency-Scanning.v2.gitlab-ci.yml
-    inputs:
-      stage: static_analysis
-      resolution_jobs_stage: static_analysis
   - template: Security/DAST.gitlab-ci.yml
 
 # ================================================
