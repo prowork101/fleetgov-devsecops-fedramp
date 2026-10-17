@@ -1,6 +1,4 @@
-FleetGov | FedRAMP DevSecOps CI/CD Pipeline
-
-Overview
+Overview:
 
 FleetGov is an enterprise DevSecOps project demonstrating a multi-stage GitLab CI/CD pipeline integrating GitHub, AWS, Terraform, Python, FastAPI, and Docker to automate application testing, security scanning, infrastructure validation, and software delivery. The project incorporates shift-left security, container vulnerability scanning, artifact management, manual approval gates, and automated compliance evidence generation aligned with selected FedRAMP Moderate and NIST SP 800-53 security controls.
 
