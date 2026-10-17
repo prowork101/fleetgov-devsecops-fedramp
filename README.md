@@ -271,7 +271,7 @@ Organizations developing cloud applications for regulated environments require a
 
 ### 1. Terraform Cloud Infrastructure
 
-### 2. GitHub Actions Successful Workflow
+### 2. Application 
 
 ### 3. GitLab CI/CD Pipeline
 
@@ -284,5 +284,3 @@ Organizations developing cloud applications for regulated environments require a
 ### 7. CI/CD Pipeline Successfully Completed
 
 ### 8. Runtime Security Monitoring
-
-### 9. Application
