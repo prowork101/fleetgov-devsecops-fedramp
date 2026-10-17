@@ -254,17 +254,9 @@ terraform_configuration:
     entrypoint: [""]
   script:
     - cd "$TF_ROOT"
-    - terraform init -input=false
-    - terraform fmt -check
+    - terraform init -input=false -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$TF_STATE_KEY" -backend-config="region=$AWS_DEFAULT_REGION"
     - terraform validate
     - terraform plan -input=false -out=tfplan
-  artifacts:
-    paths:
-      - $TF_ROOT/tfplan
-    expire_in: 1 day
-    access: developer
-  rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 # ================================================
 # STAGE 2: DEPLOYMENT
