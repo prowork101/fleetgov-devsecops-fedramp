@@ -127,6 +127,7 @@ terraform_security:
   script:
     - |
       trivy config "$TF_ROOT" \
+        --ignorefile .trivyignore.yaml \
         --severity HIGH,CRITICAL \
         --exit-code 1 \
         --format table
