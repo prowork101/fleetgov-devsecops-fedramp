@@ -1,118 +1,264 @@
 FleetGov | FedRAMP DevSecOps CI/CD Pipeline
 
-￼ ￼ ￼ ￼ ￼ ￼
+Overview
 
-Project Overview
+FleetGov is an enterprise DevSecOps project demonstrating a multi-stage GitLab CI/CD pipeline integrating GitHub, AWS, Terraform, Python, FastAPI, and Docker to automate application testing, security scanning, infrastructure validation, and software delivery. The project incorporates shift-left security, container vulnerability scanning, artifact management, manual approval gates, and automated compliance evidence generation aligned with selected FedRAMP Moderate and NIST SP 800-53 security controls.
 
-FleetGov is a FedRAMP Moderate-aligned DevSecOps portfolio project demonstrating secure application development, automated CI/CD pipelines, Infrastructure as Code (IaC), container security, and compliance evidence generation.
+Project Structure
 
-The project uses GitHub for source control and GitLab CI/CD for automated security validation, testing, container builds, and compliance documentation.
+fleetgov-devsecops-fedramp/ ├── app/ │ ├── tests/ │ ├── Dockerfile │ └── requirements.txt ├── terraform/ │ ├── environments/ │ │ └── dev/ │ └── modules/ ├── .gitlab-ci.yml ├── .trivyignore.yaml ├── README.md └── .gitignore 
 
-Project Type: Cloud Engineering | DevSecOps | Infrastructure as Code | Security Automation
+Technologies
 
-Business Objective
+AWS
 
-Demonstrate an automated software delivery workflow for a government-oriented fleet management application while incorporating security checks, change management, and NIST SP 800-53 Rev. 5 control mapping.
+Terraform
 
-Technology Stack
+GitHub
 
-CategoryTechnologiesCloud PlatformAWSInfrastructure as CodeTerraformSource ControlGitHub, GitCI/CDGitLab CI/CDApplicationPython 3.12, FastAPIContainerizationDockerStatic AnalysisSemgrep, RuffDependency Securitypip-auditSecret DetectionGitLab Secret DetectionIaC SecurityTrivyContainer SecurityTrivyUnit Testingpytest, pytest-covDynamic SecurityGitLab DAST (conditional)ComplianceFedRAMP Moderate, NIST SP 800-53 Rev. 5 
+GitLab CI/CD
 
-AWS Infrastructure Architecture
+Python
 
-The Terraform configuration defines an AWS architecture using:
+FastAPI
 
-Virtual Private Cloud (VPC)
-
-Public and private subnets
-
-Application Load Balancer (ALB)
+Docker
 
 Amazon ECS Fargate
 
-Security groups and IAM roles
+Application Load Balancer
 
-Amazon CloudWatch logging resources
+GitLab Container Registry
 
-Architecture Flow
+Semgrep
 
-Internet | Internet Gateway | Application Load Balancer (Public Subnets) | Target Group | ECS Fargate Tasks (Private Subnets) | FleetGov Application 
+GitLab Secret Detection
 
-The Terraform infrastructure is maintained as code and validated in CI/CD. The current demonstration pipeline does not provision AWS resources.
+pip-audit
 
-GitLab DevSecOps CI/CD Pipeline
+Trivy
 
-Continuous Integration (CI)
+Ruff
 
-StagePurpose1. CommitRepository and source validation2. Static AnalysisSAST, dependency audit, secret detection, IaC scanning3. BuildPython application and Docker image builds4. Unit TestApplication functionality and coverage testing5. Container ScanContainer vulnerability assessment6. Artifact RepositoryPublish container images to GitLab Container Registry 
+pytest
 
-Continuous Delivery (CD)
+GitLab DAST
 
-StagePurpose1. ConfigurationTerraform validation and FedRAMP control mapping2. DeploymentRelease demonstration and manual approval3. Dynamic AnalysisDAST when a reachable application URL is configured4. MonitoringCompliance evidence generation 
+NIST SP 800-53
 
-Shift-Left Security
+FedRAMP Moderate
 
-The pipeline integrates security testing early in the software development lifecycle.
+Architecture
 
-SAST: Semgrep
+GitHub Repository | v GitLab CI/CD Pipeline | v Continuous Integration | +-- Commit +-- Static Analysis +-- Build +-- Unit Test +-- Container Scan +-- Artifact Repository | v Continuous Delivery | +-- Configuration +-- Deployment +-- Dynamic Analysis +-- Monitoring | v Compliance Evidence 
 
-Software Composition Analysis: pip-audit
+AWS Infrastructure Architecture
 
-Secret Detection: GitLab Secret Detection
+Internet | v Internet Gateway | v Application Load Balancer (Public Subnets) | v Target Group | v Amazon ECS Fargate (Private Subnets) | v FleetGov Application 
 
-Infrastructure Security: Trivy Terraform scanning
+Implementation Steps
 
-Container Security: Trivy image scanning
+Step 1: Configure Source Control
 
-Code Quality: Ruff
+Configure GitHub as the primary source repository and integrate GitLab for automated CI/CD execution.
 
-Dynamic Application Security: DAST when configured
+Tasks:
 
-High- and critical-severity findings can block applicable security jobs.
+Create and organize the GitHub repository.
 
-Terraform Validation
+Configure Git authentication.
 
-Terraform validation checks infrastructure configuration without requiring active AWS infrastructure.
+Establish GitHub-to-GitLab repository synchronization.
 
-cd terraform/environments/dev terraform init -backend=false -input=false terraform validate 
+Configure automated pipeline triggers.
 
-Terraform security scanning:
+Maintain application and infrastructure source code.
 
-trivy config terraform/environments/dev \ --severity HIGH,CRITICAL \ --exit-code 1 
+Step 2: Implement Multi-Stage GitLab DevSecOps Pipeline
 
-FedRAMP Compliance Evidence
+Implement a multi-stage GitLab CI/CD pipeline integrating Continuous Integration and Continuous Delivery workflows.
 
-FleetGov includes automated evidence generation aligned with selected NIST SP 800-53 Rev. 5 controls.
+Continuous Integration
 
-ControlSecurity ActivitySA-11Developer security testingRA-5Vulnerability monitoring and scanningCM-2Configuration baselinesCM-3Configuration change controlSI-2Flaw remediationCA-7Continuous monitoringAU-6Audit record review and analysis 
+StageFunctionCommitSource code validationStatic AnalysisSAST, SCA, secret detection, IaC securityBuildApplication and Docker image buildsUnit TestAutomated application testingContainer ScanContainer vulnerability assessmentArtifact RepositoryContainer image publishing 
 
-Generated Evidence
+Continuous Delivery
 
-FedRAMP Control Mapping
+StageFunctionConfigurationTerraform validation and compliance mappingDeploymentRelease demonstration and manual approvalDynamic AnalysisConditional DAST security testingMonitoringCompliance evidence collection 
 
-compliance/control-mapping.json 
+Step 3: Implement Automated Security Scanning
 
-FedRAMP Evidence Collection
+Integrate shift-left security tools throughout the CI/CD pipeline.
 
-compliance/fedramp-evidence.json 
+Security controls:
 
-These files are generated as GitLab job artifacts. They document control mappings and pipeline activities, but do not establish FedRAMP authorization or independently verify control effectiveness.
+Semgrep for Static Application Security Testing (SAST).
 
-Manual Approval Gate
+GitLab Secret Detection for exposed credentials.
 
-The GitLab pipeline includes a manual production approval job to demonstrate controlled release authorization.
+pip-audit for dependency vulnerability scanning.
 
-The current approval job is informational and does not trigger an actual production deployment.
+Dependency license compliance reporting.
 
-Monitoring and Observability
+Trivy for Terraform IaC security scanning.
 
-The project demonstrates pipeline execution monitoring, job logs, security reports, and automated compliance evidence collection.
+Trivy for container image vulnerability scanning.
 
-Live application monitoring and cloud runtime telemetry require separately configured infrastructure and integrations.
+Ruff for Python static code analysis.
 
-Project Screenshots
+Step 4: Build and Test Application
 
-The following screenshots document the project's engineering workflow.
+Build and validate the FleetGov application using Python, FastAPI, Docker, and pytest.
+
+Tasks:
+
+Install application dependencies.
+
+Validate Python application code.
+
+Build Docker container images.
+
+Execute automated unit tests.
+
+Generate JUnit XML testing reports.
+
+Preserve testing artifacts in GitLab.
+
+Step 5: Configure Artifact Repository
+
+Configure GitLab Container Registry for container image storage and management.
+
+Tasks:
+
+Build application container images.
+
+Perform container vulnerability assessments.
+
+Authenticate with GitLab Container Registry.
+
+Publish container images.
+
+Apply Git commit-based image tags.
+
+Step 6: Validate Terraform Infrastructure
+
+Develop and validate modular AWS infrastructure using Terraform.
+
+Infrastructure components:
+
+Virtual Private Cloud (VPC).
+
+Public and private subnets.
+
+Internet Gateway.
+
+Application Load Balancer.
+
+Security groups.
+
+IAM roles.
+
+Amazon ECS Fargate.
+
+Amazon CloudWatch logging resources.
+
+Validation:
+
+Initialize Terraform without the remote backend.
+
+Validate Terraform configuration.
+
+Scan Terraform code for security misconfigurations.
+
+Review infrastructure security findings.
+
+The demonstration pipeline validates Terraform code without provisioning live AWS infrastructure.
+
+Step 7: Configure Deployment Approval
+
+Implement manual release authorization within GitLab CI/CD.
+
+Tasks:
+
+Configure a manual approval job.
+
+Establish a controlled release workflow.
+
+Generate deployment demonstration evidence.
+
+Preserve pipeline execution records.
+
+The release workflow demonstrates approval controls without performing a live production deployment.
+
+Step 8: Implement FedRAMP Compliance Evidence
+
+Generate compliance-oriented evidence mapped to selected NIST SP 800-53 Rev. 5 security controls.
+
+ControlSecurity ActivitySA-11Developer security testingRA-5Vulnerability scanningCM-2Configuration baseline managementCM-3Configuration change controlSI-2Flaw remediationCA-7Continuous monitoringAU-6Audit record review and analysis 
+
+Evidence:
+
+SAST security reports.
+
+Dependency vulnerability reports.
+
+Secret detection results.
+
+Terraform security scanning results.
+
+Container vulnerability reports.
+
+Unit testing reports.
+
+FedRAMP control mapping JSON.
+
+Compliance evidence collection JSON.
+
+CI/CD execution records.
+
+Step 9: Validate Pipeline Execution
+
+Execute the GitLab CI/CD pipeline and verify automated job results.
+
+Validation:
+
+Source validation.
+
+Static application security analysis.
+
+Dependency vulnerability scanning.
+
+Secret detection.
+
+Application build.
+
+Automated unit testing.
+
+Container security scanning.
+
+Container artifact publishing.
+
+Terraform infrastructure validation.
+
+Compliance evidence generation.
+
+Business Case
+
+Organizations developing cloud applications for regulated environments require automated security testing, consistent infrastructure configuration, controlled software releases, and reliable compliance documentation. Implementing a multi-stage GitLab DevSecOps pipeline reduces manual processes, identifies vulnerabilities earlier in the software development lifecycle, strengthens application security, and improves engineering efficiency while supporting auditable software delivery practices.
+
+Project Outcome
+
+Implemented a multi-stage GitLab DevSecOps pipeline integrating GitHub source control, automated CI/CD workflows, and manual release approval.
+
+Automated application security testing using Semgrep, GitLab Secret Detection, pip-audit, and Trivy for vulnerability detection, dependency analysis, and container security.
+
+Integrated Python unit testing, Docker image builds, and GitLab Container Registry for automated application validation and artifact management.
+
+Implemented Terraform infrastructure validation and security scanning for AWS cloud resources, including VPC networking, Application Load Balancer, and ECS Fargate.
+
+Generated FedRAMP Moderate-aligned compliance evidence through NIST SP 800-53 control mapping, security reports, and CI/CD execution artifacts.
+
+Screenshots
 
 1. Terraform Cloud Infrastructure
 
@@ -131,29 +277,5 @@ The following screenshots document the project's engineering workflow.
 8. Runtime Security Monitoring
 
 9. Application
-
-Screenshots should be included only where the corresponding implementation or demonstration has been completed. Simulated activities must be labeled accordingly.
-
-Project Outcomes
-
-Implemented a ten-stage GitLab DevSecOps pipeline.
-
-Automated application security and dependency scanning.
-
-Integrated Terraform infrastructure validation.
-
-Implemented container vulnerability scanning.
-
-Published container artifacts to GitLab Container Registry.
-
-Generated FedRAMP-oriented compliance evidence.
-
-Demonstrated release approval and pipeline execution workflows.
-
-Validated application functionality through automated testing.
-
-Disclaimer
-
-FleetGov is an engineering portfolio demonstration aligned with selected FedRAMP Moderate security practices. It is not a FedRAMP-authorized system and does not represent a completed FedRAMP assessment.
 
 
