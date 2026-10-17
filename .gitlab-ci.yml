@@ -247,8 +247,50 @@ artifact_repository:
 # STAGE 1: CONFIGURATION
 # ================================================
 
+terraform_bootstrap:
+  stage: configuration
+  image:
+    name: amazon/aws-cli:2
+    entrypoint: [""]
+  script:
+    - |
+      set -eu
+      : "${TF_STATE_BUCKET:?TF_STATE_BUCKET is required}"
+      : "${AWS_DEFAULT_REGION:?AWS_DEFAULT_REGION is required}"
+
+      if aws s3api head-bucket --bucket "$TF_STATE_BUCKET" 2>/dev/null; then
+        echo "Terraform backend bucket already exists"
+      else
+        if [ "$AWS_DEFAULT_REGION" = "us-east-1" ]; then
+          aws s3api create-bucket \
+            --bucket "$TF_STATE_BUCKET" \
+            --region "$AWS_DEFAULT_REGION"
+        else
+          aws s3api create-bucket \
+            --bucket "$TF_STATE_BUCKET" \
+            --region "$AWS_DEFAULT_REGION" \
+            --create-bucket-configuration LocationConstraint="$AWS_DEFAULT_REGION"
+        fi
+      fi
+
+      aws s3api put-public-access-block \
+        --bucket "$TF_STATE_BUCKET" \
+        --public-access-block-configuration \
+        BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+      aws s3api put-bucket-versioning \
+        --bucket "$TF_STATE_BUCKET" \
+        --versioning-configuration Status=Enabled
+
+      aws s3api put-bucket-encryption \
+        --bucket "$TF_STATE_BUCKET" \
+        --server-side-encryption-configuration \
+        '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
 terraform_configuration:
   stage: configuration
+  needs:
+  - job: terraform_bootstrap
   image:
     name: hashicorp/terraform:1.9
     entrypoint: [""]
