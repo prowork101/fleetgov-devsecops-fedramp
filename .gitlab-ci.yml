@@ -127,6 +127,8 @@ terraform_security:
   script:
     - |
       trivy config "$TF_ROOT" \
+        --skip-dirs "**/.terraform" \
+        --ignorefile .trivyignore.yaml \
         --severity HIGH,CRITICAL \
         --exit-code 1 \
         --format json \
