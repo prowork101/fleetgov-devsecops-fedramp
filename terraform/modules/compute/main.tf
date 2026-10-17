@@ -148,9 +148,14 @@ resource "aws_ecs_cluster" "main" {
 # Public-facing ALB required for FleetGov HTTPS access.
 # Exposure restricted through ALB security group rules.
 
+
 resource "aws_lb" "app" {
-  name               = substr("${var.name}-alb", 0, 32)
-  internal           = false
+  name = substr("${var.name}-alb", 0, 32)
+
+  # trivy:ignore:AVD-AWS-0053
+  # Approved exception: Public ALB required for HTTPS access.
+  internal = false
+
   load_balancer_type = "application"
 
   security_groups = [var.alb_sg_id]
@@ -159,6 +164,7 @@ resource "aws_lb" "app" {
   drop_invalid_header_fields = true
   enable_deletion_protection = false
 }
+
 
 # ==============================================
 # SUBNET DATA SOURCE
