@@ -249,18 +249,26 @@ artifact_repository:
 
 terraform_bootstrap:
   stage: configuration
+
+  # ===== START: UPDATED IMAGE =====
   image:
-    name: amazon/aws-cli:2
+    name: public.ecr.aws/aws-cli/aws-cli:latest
     entrypoint: [""]
+  # ===== END: UPDATED IMAGE =====
+
   script:
     - |
       set -eu
+
       : "${TF_STATE_BUCKET:?TF_STATE_BUCKET is required}"
       : "${AWS_DEFAULT_REGION:?AWS_DEFAULT_REGION is required}"
 
-      if aws s3api head-bucket --bucket "$TF_STATE_BUCKET" 2>/dev/null; then
-        echo "Terraform backend bucket already exists"
+      if aws s3api head-bucket \
+        --bucket "$TF_STATE_BUCKET" 2>/dev/null; then
+        echo "Terraform backend bucket exists"
       else
+        echo "Creating Terraform S3 backend"
+
         if [ "$AWS_DEFAULT_REGION" = "us-east-1" ]; then
           aws s3api create-bucket \
             --bucket "$TF_STATE_BUCKET" \
@@ -269,7 +277,8 @@ terraform_bootstrap:
           aws s3api create-bucket \
             --bucket "$TF_STATE_BUCKET" \
             --region "$AWS_DEFAULT_REGION" \
-            --create-bucket-configuration LocationConstraint="$AWS_DEFAULT_REGION"
+            --create-bucket-configuration \
+            LocationConstraint="$AWS_DEFAULT_REGION"
         fi
       fi
 
@@ -287,18 +296,32 @@ terraform_bootstrap:
         --server-side-encryption-configuration \
         '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 
+
+# ==================================================
+# JOB 2: TERRAFORM CONFIGURATION
+# ==================================================
+
 terraform_configuration:
   stage: configuration
+
   needs:
-  - job: terraform_bootstrap
+    - job: terraform_bootstrap
+
   image:
     name: hashicorp/terraform:1.9
     entrypoint: [""]
+
   script:
     - cd "$TF_ROOT"
     - terraform init -input=false -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$TF_STATE_KEY" -backend-config="region=$AWS_DEFAULT_REGION"
     - terraform validate
     - terraform plan -input=false -out=tfplan
+
+  artifacts:
+    name: "terraform-plan-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - $TF_ROOT/tfplan
+    expire_in: 1 day
 
 # ================================================
 # STAGE 2: DEPLOYMENT
