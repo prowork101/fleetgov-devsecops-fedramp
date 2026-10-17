@@ -1,5 +1,5 @@
 misconfigurations:
   - id: AVD-AWS-0053
     paths:
-      - "terraform/modules/compute/main.tf"
+      - "../../modules/compute/main.tf"
     statement: "Approved public-facing Application Load Balancer for FleetGov HTTPS access."
