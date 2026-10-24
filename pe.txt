@@ -1,0 +1,1 @@
+arn:aws:iam::371700247805:role/GitHubActionsTerraformRole
