@@ -33,6 +33,18 @@ jobs:
             exit 1
           fi
 
+      - name: Inspect OIDC Claims
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = await core.getIDToken('sts.amazonaws.com');
+            const payload = JSON.parse(
+              Buffer.from(token.split('.')[1], 'base64url').toString()
+            );
+            console.log('OIDC subject:', payload.sub);
+            console.log('OIDC audience:', payload.aud);
+            console.log('OIDC issuer:', payload.iss);
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
