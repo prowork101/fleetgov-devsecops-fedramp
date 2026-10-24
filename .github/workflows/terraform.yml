@@ -22,6 +22,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Verify AWS Role ARN
+        env:
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          if [ "$ROLE_ARN" = "arn:aws:iam::371700247805:role/GitHubActionsTerraformRole" ]; then
+            echo "AWS role ARN matches"
+          else
+            echo "::error::AWS role ARN is missing or does not match"
+            exit 1
+          fi
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
