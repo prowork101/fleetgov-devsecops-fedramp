@@ -1,0 +1,150 @@
+
+name: Cloud Monitoring Automation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/monitoring.yml"
+      - "prometheus/**"
+      - "grafana/**"
+      - "docker-compose.monitoring.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring:
+    name: Validate Monitoring Stack
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: |
+          docker compose \
+            -f docker-compose.monitoring.yml \
+            config -q
+
+      - name: Validate Prometheus Configuration
+        run: |
+          docker run --rm \
+            -v "$PWD/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            --entrypoint /bin/promtool \
+            prom/prometheus:v3.5.0 \
+            check config /etc/prometheus/prometheus.yml
+
+      - name: Start Monitoring Stack
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          test -n "$GRAFANA_ADMIN_PASSWORD" || {
+            echo "Missing Grafana password secret"
+            exit 1
+          }
+
+          docker compose \
+            -f docker-compose.monitoring.yml \
+            up -d
+
+      - name: Verify Prometheus and Grafana
+        run: |
+          for endpoint in \
+            "http://localhost:9090/-/ready" \
+            "http://localhost:3000/api/health"
+          do
+            ready=false
+
+            for i in $(seq 1 30); do
+              if curl -fsS "$endpoint"; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$ready" != "true" ]; then
+              exit 1
+            fi
+          done
+
+      - name: Verify Monitoring Targets
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          url = "http://localhost:9090/api/v1/targets"
+
+          for attempt in range(30):
+              with urllib.request.urlopen(url) as response:
+                  data = json.load(response)
+
+              targets = {
+                  t["labels"]["job"]: t["health"]
+                  for t in data["data"]["activeTargets"]
+              }
+
+              print(targets)
+
+              if (
+                  targets.get("prometheus") == "up"
+                  and targets.get("node-exporter") == "up"
+              ):
+                  break
+
+              time.sleep(5)
+          else:
+              raise SystemExit("Monitoring targets unhealthy")
+          PY
+
+      - name: Verify Grafana Dashboard
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          url = "http://localhost:3000/api/search"
+
+          for attempt in range(20):
+              with urllib.request.urlopen(url) as response:
+                  dashboards = json.load(response)
+
+              if any(
+                  d.get("uid") == "cloud-monitoring"
+                  for d in dashboards
+              ):
+                  print("Cloud monitoring dashboard provisioned")
+                  break
+
+              time.sleep(3)
+          else:
+              raise SystemExit("Grafana dashboard missing")
+          PY
+
+      - name: Display Container Status
+        if: always()
+        run: |
+          docker compose \
+            -f docker-compose.monitoring.yml \
+            ps
+
+      - name: Display Logs on Failure
+        if: failure()
+        run: |
+          docker compose \
+            -f docker-compose.monitoring.yml \
+            logs --tail=100
+
+      - name: Stop Monitoring Stack
+        if: always()
+        run: |
+          docker compose \
+            -f docker-compose.monitoring.yml \
+            down
