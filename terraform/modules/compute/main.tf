@@ -43,11 +43,6 @@ variable "create_service" {
   type = bool
 }
 
-variable "acm_certificate_arn" {
-  description = "ARN of the ACM certificate for the public ALB"
-  type        = string
-}
-
 # ==============================================
 # AMAZON ECR
 # ==============================================
@@ -143,17 +138,17 @@ resource "aws_ecs_cluster" "main" {
 # ==============================================
 # APPLICATION LOAD BALANCER
 # ==============================================
+
 # trivy:ignore:AWS-0053
 # Approved architecture exception:
-# Public-facing ALB required for FleetGov HTTPS access.
+# Public-facing ALB required for FleetGov development HTTP access.
 # Exposure restricted through ALB security group rules.
-
 
 resource "aws_lb" "app" {
   name = substr("${var.name}-alb", 0, 32)
 
   # trivy:ignore:AVD-AWS-0053
-  # Approved exception: Public ALB required for HTTPS access.
+  # Approved exception: Public ALB for development HTTP access.
   internal = false
 
   load_balancer_type = "application"
@@ -164,7 +159,6 @@ resource "aws_lb" "app" {
   drop_invalid_header_fields = true
   enable_deletion_protection = false
 }
-
 
 # ==============================================
 # SUBNET DATA SOURCE
@@ -192,40 +186,20 @@ resource "aws_lb_target_group" "app" {
 }
 
 # ==============================================
-# HTTPS LISTENER - PORT 443
+# HTTP LISTENER - PORT 80
 # ==============================================
+
+# Existing resource name retained to avoid changing
+# references in Terraform state and ECS dependencies.
 
 resource "aws_lb_listener" "https" {
-  load_balancer_arn = aws_lb.app.arn
-  port              = 443
-  protocol          = "HTTPS"
-
-  certificate_arn = var.acm_certificate_arn
-  ssl_policy      = "ELBSecurityPolicy-TLS13-1-2-2021-06"
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.app.arn
-  }
-}
-
-# ==============================================
-# HTTP LISTENER - REDIRECT TO HTTPS
-# ==============================================
-
-resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.app.arn
   port              = 80
   protocol          = "HTTP"
 
   default_action {
-    type = "redirect"
-
-    redirect {
-      port        = "443"
-      protocol    = "HTTPS"
-      status_code = "HTTP_301"
-    }
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
   }
 }
 
@@ -330,3 +304,4 @@ output "alb_dns_name" {
 output "task_family" {
   value = aws_ecs_task_definition.app.family
 }
+

@@ -1,0 +1,30 @@
+
+groups:
+  - name: fleetgov-application-alerts
+    rules:
+      - alert: FleetGovApplicationDown
+        expr: up{job="fleetgov-application"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: FleetGov application metrics unavailable
+
+      - alert: FleetGovHighRequestLatency
+        expr: |
+          (
+            sum(rate(http_request_duration_seconds_bucket{
+              job="fleetgov-application",
+              le="1"
+            }[5m]))
+            /
+            sum(rate(http_request_duration_seconds_count{
+              job="fleetgov-application"
+            }[5m]))
+          ) < 0.95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Fewer than 95% of requests complete within 1 second
+

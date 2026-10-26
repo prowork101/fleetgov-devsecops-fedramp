@@ -1,0 +1,446 @@
+
+name: AWS FinOps Cost Monitoring
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Select FinOps operation"
+        required: true
+        type: choice
+        default: report
+        options:
+          - report
+          - set-budget
+          - stop-ec2
+          - start-ec2
+          - scale-ecs-zero
+          - delete-ebs
+          - release-eip
+
+      monthly_budget:
+        description: "Monthly AWS budget in USD"
+        required: false
+        default: "100"
+        type: string
+
+      resource_id:
+        description: "EC2 ID, ECS service name, EBS volume ID, or EIP allocation ID"
+        required: false
+        type: string
+
+      ecs_cluster:
+        description: "ECS cluster name for scale-ecs-zero"
+        required: false
+        type: string
+
+  schedule:
+    - cron: "0 7 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: fleetgov-finops
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  BUDGET_NAME: FleetGov-Monthly-Budget
+  DEFAULT_MONTHLY_BUDGET: "100"
+
+jobs:
+
+  # ============================================
+  # COST MONITORING + ORPHAN DISCOVERY
+  # ============================================
+
+  cost_monitoring:
+    name: Cost Report and Orphan Discovery
+    runs-on: ubuntu-latest
+    environment: dev
+
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Python Dependencies
+        run: pip install boto3
+
+      - name: Generate AWS FinOps Report
+        env:
+          MONTHLY_BUDGET: ${{ inputs.monthly_budget || '100' }}
+        shell: bash
+        run: |
+          python3 <<'PY'
+          import boto3
+          import json
+          import os
+          from datetime import date, timedelta
+          from decimal import Decimal
+
+          region = os.environ["AWS_REGION"]
+
+          ce = boto3.client("ce", region_name="us-east-1")
+          ec2 = boto3.client("ec2", region_name=region)
+          sts = boto3.client("sts")
+          budgets = boto3.client("budgets", region_name="us-east-1")
+
+          account_id = sts.get_caller_identity()["Account"]
+
+          today = date.today()
+          start = today.replace(day=1)
+          end = today + timedelta(days=1)
+
+          response = ce.get_cost_and_usage(
+              TimePeriod={
+                  "Start": start.isoformat(),
+                  "End": end.isoformat()
+              },
+              Granularity="MONTHLY",
+              Metrics=["UnblendedCost"],
+              GroupBy=[
+                  {"Type": "DIMENSION", "Key": "SERVICE"}
+              ]
+          )
+
+          services = []
+          total = Decimal("0")
+
+          for period in response["ResultsByTime"]:
+              for group in period["Groups"]:
+                  amount = Decimal(
+                      group["Metrics"]["UnblendedCost"]["Amount"]
+                  )
+
+                  if amount > 0:
+                      services.append({
+                          "service": group["Keys"][0],
+                          "cost": round(float(amount), 2)
+                      })
+                      total += amount
+
+          services.sort(
+              key=lambda item: item["cost"],
+              reverse=True
+          )
+
+          budget_amount = Decimal(
+              os.environ["MONTHLY_BUDGET"]
+          )
+
+          try:
+              budget_response = budgets.describe_budget(
+                  AccountId=account_id,
+                  BudgetName=os.environ["BUDGET_NAME"]
+              )
+
+              configured = budget_response["Budget"]["BudgetLimit"]
+              budget_amount = Decimal(configured["Amount"])
+
+          except budgets.exceptions.NotFoundException:
+              pass
+
+          usage = (
+              total / budget_amount * 100
+              if budget_amount > 0
+              else Decimal("0")
+          )
+
+          # ====================================
+          # ORPHAN RESOURCE DISCOVERY
+          # ====================================
+
+          orphans = []
+
+          paginator = ec2.get_paginator("describe_volumes")
+
+          for page in paginator.paginate(
+              Filters=[
+                  {"Name": "status", "Values": ["available"]}
+              ]
+          ):
+              for volume in page["Volumes"]:
+                  orphans.append({
+                      "type": "Unattached EBS",
+                      "id": volume["VolumeId"],
+                      "size_gb": volume["Size"],
+                      "region": region,
+                      "recommended_action": "Review snapshot and delete"
+                  })
+
+          addresses = ec2.describe_addresses()
+
+          for address in addresses["Addresses"]:
+              if not address.get("AssociationId"):
+                  orphans.append({
+                      "type": "Unassociated Elastic IP",
+                      "id": address.get("AllocationId"),
+                      "region": region,
+                      "recommended_action": "Review and release"
+                  })
+
+          report = {
+              "account": account_id,
+              "region": region,
+              "report_date": today.isoformat(),
+              "month_to_date_cost": round(float(total), 2),
+              "monthly_budget": float(budget_amount),
+              "budget_utilization_percent": round(float(usage), 2),
+              "services": services,
+              "orphan_candidates": orphans
+          }
+
+          with open("finops-report.json", "w") as file:
+              json.dump(report, file, indent=2)
+
+          # ====================================
+          # GITHUB ACTIONS VISUAL REPORT
+          # ====================================
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("# FleetGov AWS FinOps Dashboard\n\n")
+
+              summary.write(
+                  f"**AWS Account:** {account_id}\n\n"
+              )
+
+              summary.write(
+                  f"**Month-to-date spending:** ${total:.2f}\n\n"
+              )
+
+              summary.write(
+                  f"**Monthly budget:** ${budget_amount:.2f}\n\n"
+              )
+
+              summary.write(
+                  f"**Budget utilization:** {usage:.1f}%\n\n"
+              )
+
+              if usage >= 100:
+                  status = "CRITICAL: Budget exceeded"
+              elif usage >= 80:
+                  status = "WARNING: Above 80%"
+              elif usage >= 50:
+                  status = "NOTICE: Above 50%"
+              else:
+                  status = "Within budget"
+
+              summary.write(f"**Status:** {status}\n\n")
+
+              summary.write("## AWS Service Costs\n\n")
+              summary.write("| Service | Cost (USD) | Visual |\n")
+              summary.write("|---|---:|---|\n")
+
+              max_cost = max(
+                  [s["cost"] for s in services],
+                  default=1
+              )
+
+              for service in services[:20]:
+                  blocks = round(
+                      service["cost"] / max_cost * 15
+                  )
+
+                  bar = "█" * blocks
+
+                  summary.write(
+                      f"| {service['service']} | "
+                      f"${service['cost']:.2f} | {bar} |\n"
+                  )
+
+              summary.write("\n## Orphan Resource Candidates\n\n")
+              summary.write(
+                  "| Resource | ID | Recommended Action |\n"
+              )
+              summary.write("|---|---|---|\n")
+
+              for resource in orphans:
+                  summary.write(
+                      f"| {resource['type']} | "
+                      f"{resource['id']} | "
+                      f"{resource['recommended_action']} |\n"
+                  )
+
+              if not orphans:
+                  summary.write(
+                      "| None found in checked categories | - | - |\n"
+                  )
+
+              summary.write(
+                  "\nOrphan candidates require verification "
+                  "before deletion.\n"
+              )
+
+          print(json.dumps(report, indent=2))
+
+      - name: Upload FinOps Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleetgov-finops-report
+          path: finops-report.json
+          retention-days: 30
+
+  # ============================================
+  # MONTHLY BUDGET MANAGEMENT
+  # ============================================
+
+  budget_management:
+    name: Configure Monthly Budget
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'set-budget'
+    runs-on: ubuntu-latest
+    environment: finops-approval
+
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Python Dependencies
+        run: pip install boto3
+
+      - name: Create or Update AWS Budget
+        env:
+          REQUESTED_BUDGET: ${{ inputs.monthly_budget }}
+        run: |
+          python3 <<'PY'
+          import boto3
+          import os
+          from decimal import Decimal
+
+          client = boto3.client("budgets", region_name="us-east-1")
+          sts = boto3.client("sts")
+
+          account = sts.get_caller_identity()["Account"]
+          amount = Decimal(os.environ["REQUESTED_BUDGET"])
+
+          if not amount.is_finite() or amount <= 0:
+              raise ValueError("Budget must be a positive amount.")
+
+          budget = {
+              "BudgetName": os.environ["BUDGET_NAME"],
+              "BudgetLimit": {
+                  "Amount": str(amount),
+                  "Unit": "USD"
+              },
+              "BudgetType": "COST",
+              "TimeUnit": "MONTHLY"
+          }
+
+          try:
+              client.describe_budget(
+                  AccountId=account,
+                  BudgetName=os.environ["BUDGET_NAME"]
+              )
+
+              client.update_budget(
+                  AccountId=account,
+                  NewBudget=budget
+              )
+
+              print("Existing AWS Budget updated.")
+
+          except client.exceptions.NotFoundException:
+              client.create_budget(
+                  AccountId=account,
+                  Budget=budget
+              )
+
+              print("New AWS Budget created.")
+
+          print(f"Monthly budget: ${amount}")
+          PY
+
+  # ============================================
+  # MANUAL RESOURCE CONTROL
+  # ============================================
+
+  resource_control:
+    name: Approved Resource Control
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.action != 'report' &&
+      inputs.action != 'set-budget'
+    runs-on: ubuntu-latest
+    environment: finops-approval
+
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Execute Approved Resource Action
+        env:
+          ACTION: ${{ inputs.action }}
+          RESOURCE_ID: ${{ inputs.resource_id }}
+          ECS_CLUSTER: ${{ inputs.ecs_cluster }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "$RESOURCE_ID" ]; then
+            echo "Resource ID is required."
+            exit 1
+          fi
+
+          case "$ACTION" in
+
+            stop-ec2)
+              aws ec2 stop-instances \
+                --instance-ids "$RESOURCE_ID"
+              ;;
+
+            start-ec2)
+              aws ec2 start-instances \
+                --instance-ids "$RESOURCE_ID"
+              ;;
+
+            scale-ecs-zero)
+              if [ -z "$ECS_CLUSTER" ]; then
+                echo "ECS cluster name is required."
+                exit 1
+              fi
+
+              aws ecs update-service \
+                --cluster "$ECS_CLUSTER" \
+                --service "$RESOURCE_ID" \
+                --desired-count 0
+              ;;
+
+            delete-ebs)
+              aws ec2 delete-volume \
+                --volume-id "$RESOURCE_ID"
+              ;;
+
+            release-eip)
+              aws ec2 release-address \
+                --allocation-id "$RESOURCE_ID"
+              ;;
+
+            *)
+              echo "Unsupported resource action."
+              exit 1
+              ;;
+
+          esac
+
+          echo "Action completed: $ACTION"
+          echo "Resource: $RESOURCE_ID"
+
+          {
+            echo "## AWS Resource Control"
+            echo ""
+            echo "Action: $ACTION"
+            echo ""
+            echo "Resource: $RESOURCE_ID"
+            echo ""
+            echo "Execution completed successfully."
+          } >> "$GITHUB_STEP_SUMMARY"

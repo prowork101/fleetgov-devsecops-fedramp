@@ -1,0 +1,107 @@
+
+name: Terraform Apply
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: fleetgov-terraform-dev
+  cancel-in-progress: false
+
+jobs:
+  terraform-apply:
+    name: Terraform Apply - Dev
+    runs-on: ubuntu-latest
+    environment: dev
+
+    defaults:
+      run:
+        working-directory: terraform/environments/dev
+
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+    steps:
+      # 1. Checkout GitHub Repository
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # 2. Install Terraform
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      # 3. Authenticate to AWS Using OIDC
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 4. Verify AWS Authentication
+      - name: Verify AWS Identity
+        run: |
+          aws sts get-caller-identity
+
+      # 5. Verify Terraform Formatting
+      - name: Terraform Format
+        run: |
+          terraform fmt -check -recursive
+
+      # 6. Initialize Terraform Backend
+      - name: Terraform Init
+        run: |
+          terraform init \
+            -input=false \
+            -lockfile=readonly
+
+      # 7. Validate Terraform Configuration
+      - name: Terraform Validate
+        run: |
+          terraform validate
+
+      # 8. Generate Terraform Plan
+      - name: Terraform Plan
+        run: |
+          terraform plan \
+            -input=false \
+            -lock-timeout=5m \
+            -out=tfplan
+
+      # 9. Display Terraform Plan
+      - name: Show Terraform Plan
+        run: |
+          terraform show -no-color tfplan
+
+      # 10. Apply Terraform Infrastructure
+      - name: Terraform Apply
+        run: |
+          terraform apply \
+            -input=false \
+            -lock-timeout=5m \
+            tfplan
+
+      # 11. Display Terraform Outputs
+      - name: Terraform Outputs
+        run: |
+          terraform output
+
+      # 12. Generate GitHub Actions Summary
+      - name: Deployment Summary
+        if: success()
+        run: |
+          echo "## Terraform Apply" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Environment: dev" >> "$GITHUB_STEP_SUMMARY"
+          echo "AWS Region: us-east-1" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Status: Terraform Apply Successful" >> "$GITHUB_STEP_SUMMARY"

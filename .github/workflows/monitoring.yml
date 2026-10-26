@@ -1,0 +1,65 @@
+
+name: FleetGov Monitoring
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  monitoring:
+    name: CloudWatch and ECS Monitoring
+    runs-on: ubuntu-latest
+    environment: dev
+
+    env:
+      AWS_REGION: us-east-1
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER_NAME }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS Authentication
+        run: aws sts get-caller-identity
+
+      - name: Validate Monitoring Configuration
+        run: |
+          test -f monitoring/prometheus/prometheus.yml
+          test -f monitoring/prometheus/alerts.yml
+          test -f monitoring/grafana/provisioning/datasources/prometheus.yml
+          test -f monitoring/grafana/provisioning/datasources/cloudwatch.yml
+
+      - name: Check CloudWatch Alarms
+        run: |
+          aws cloudwatch describe-alarms \
+            --state-value ALARM \
+            --query "MetricAlarms[].{Name:AlarmName,State:StateValue}" \
+            --output table
+
+      - name: Check ECS Services
+        if: env.ECS_CLUSTER != ''
+        run: |
+          aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services fleetgov-prometheus fleetgov-grafana \
+            --query "services[].{Name:serviceName,Desired:desiredCount,Running:runningCount}" \
+            --output table
+
+      - name: Monitoring Summary
+        if: always()
+        run: |
+          echo "## FleetGov Monitoring" >> "$GITHUB_STEP_SUMMARY"
+          echo "CloudWatch and ECS monitoring checks completed or attempted." >> "$GITHUB_STEP_SUMMARY"
+

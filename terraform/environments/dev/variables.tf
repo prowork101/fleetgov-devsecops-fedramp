@@ -38,8 +38,3 @@ variable "create_service" {
   type    = bool
   default = false
 }
-
-variable "acm_certificate_arn" {
-  description = "ACM certificate ARN for the ALB"
-  type        = string
-}

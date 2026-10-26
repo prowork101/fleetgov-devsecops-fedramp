@@ -1,0 +1,181 @@
+
+name: Terraform Drift Detection
+
+on:
+  workflow_dispatch:
+
+  schedule:
+    - cron: "0 6 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: fleetgov-terraform-drift
+  cancel-in-progress: false
+
+jobs:
+  drift_detection:
+    name: Detect AWS Infrastructure Drift
+    runs-on: ubuntu-latest
+    environment: dev
+
+    defaults:
+      run:
+        working-directory: terraform/environments/dev
+
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+
+    steps:
+      # ==========================================
+      # CHECKOUT
+      # ==========================================
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # ==========================================
+      # AWS OIDC AUTHENTICATION
+      # ==========================================
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # ==========================================
+      # TERRAFORM SETUP
+      # ==========================================
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      # ==========================================
+      # TERRAFORM INITIALIZATION
+      # ==========================================
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      # ==========================================
+      # TERRAFORM VALIDATION
+      # ==========================================
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      # ==========================================
+      # DRIFT DETECTION
+      # ==========================================
+
+      - name: Detect Infrastructure Drift
+        id: drift
+        shell: bash
+        run: |
+          set +e
+
+          terraform plan \
+            -refresh-only \
+            -detailed-exitcode \
+            -input=false \
+            -no-color \
+            > drift-report.txt 2>&1
+
+          EXIT_CODE=$?
+
+          cat drift-report.txt
+
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo "status=No infrastructure drift detected" >> "$GITHUB_OUTPUT"
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+
+          elif [ "$EXIT_CODE" -eq 2 ]; then
+            echo "status=Infrastructure drift detected" >> "$GITHUB_OUTPUT"
+            echo "result=drift" >> "$GITHUB_OUTPUT"
+
+          else
+            echo "status=Terraform drift check failed" >> "$GITHUB_OUTPUT"
+            echo "result=error" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      # ==========================================
+      # GITHUB ACTIONS SUMMARY
+      # ==========================================
+
+      - name: Publish Drift Summary
+        if: always()
+        shell: bash
+        env:
+          DRIFT_STATUS: ${{ steps.drift.outputs.status }}
+          DRIFT_RESULT: ${{ steps.drift.outputs.result }}
+        run: |
+          {
+            echo "## FleetGov Terraform Drift Detection"
+            echo ""
+            echo "**Environment:** dev"
+            echo ""
+            echo "**AWS Region:** us-east-1"
+            echo ""
+            echo "**Result:** ${DRIFT_STATUS:-Not completed}"
+            echo ""
+            echo "### Terraform State"
+            echo ""
+            echo "S3 bucket: tfwork"
+            echo ""
+            echo "State key: fleetgov/dev/terraform.tfstate"
+            echo ""
+            echo "### Drift Report"
+            echo ""
+            echo '```text'
+            if [ -f drift-report.txt ]; then
+              head -n 150 drift-report.txt
+            else
+              echo "No report generated."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ==========================================
+      # UPLOAD REPORT
+      # ==========================================
+
+      - name: Upload Drift Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleetgov-terraform-drift-report
+          path: terraform/environments/dev/drift-report.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # ==========================================
+      # FINAL STATUS
+      # ==========================================
+
+      - name: Enforce Drift Detection Result
+        shell: bash
+        env:
+          DRIFT_RESULT: ${{ steps.drift.outputs.result }}
+        run: |
+          case "$DRIFT_RESULT" in
+            clean)
+              echo "PASS: No infrastructure drift detected."
+              ;;
+            drift)
+              echo "WARNING: Infrastructure drift detected."
+              exit 1
+              ;;
+            *)
+              echo "ERROR: Terraform drift detection failed."
+              exit 1
+              ;;
+          esac

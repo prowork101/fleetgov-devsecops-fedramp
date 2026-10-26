@@ -1,0 +1,89 @@
+
+name: FleetGov Monitoring Deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: fleetgov-monitoring-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy_monitoring:
+    name: Deploy Monitoring to ECS Fargate
+    runs-on: ubuntu-latest
+    environment: dev
+
+    env:
+      AWS_REGION: us-east-1
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER_NAME }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify Monitoring Configuration
+        run: |
+          test -f monitoring/prometheus/prometheus.yml
+          test -f monitoring/prometheus/alerts.yml
+          test -f monitoring/grafana/provisioning/datasources/prometheus.yml
+          test -f monitoring/grafana/provisioning/datasources/cloudwatch.yml
+
+      - name: Validate ECS Cluster
+        run: |
+          test -n "$ECS_CLUSTER" || {
+            echo "::error::ECS_CLUSTER_NAME is not configured"
+            exit 1
+          }
+
+          aws ecs describe-clusters \
+            --clusters "$ECS_CLUSTER" \
+            --query "clusters[].{Name:clusterName,Status:status}" \
+            --output table
+
+      - name: Verify Monitoring Services Exist
+        run: |
+          aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services fleetgov-prometheus fleetgov-grafana \
+            --query "services[].{Name:serviceName,Status:status}" \
+            --output table
+
+      - name: Deploy Prometheus
+        run: |
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service fleetgov-prometheus \
+            --force-new-deployment
+
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services fleetgov-prometheus
+
+      - name: Deploy Grafana
+        run: |
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service fleetgov-grafana \
+            --force-new-deployment
+
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services fleetgov-grafana
+
+      - name: Deployment Summary
+        if: success()
+        run: |
+          echo "## FleetGov Monitoring Deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "Prometheus and Grafana ECS services updated." >> "$GITHUB_STEP_SUMMARY"
+
