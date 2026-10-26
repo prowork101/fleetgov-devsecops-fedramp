@@ -9,6 +9,15 @@ FleetGov is an enterprise DevSecOps project demonstrating a multi-stage GitLab C
 
 ```text
 fleetgov-devsecops-fedramp/
+├── .github/
+│   └── workflows/
+│       ├── terraform.yml
+│       ├── terraform-apply.yml
+│       ├── terraform-destroy.yml
+│       ├── drift-detection.yml
+│       ├── monitoring.yml
+│       ├── monitoring-deploy.yml
+│       └── cost-monitoring.yml
 ├── app/
 │   ├── tests/
 │   ├── Dockerfile
@@ -16,6 +25,10 @@ fleetgov-devsecops-fedramp/
 ├── terraform/
 │   ├── environments/
 │   │   └── dev/
+│   │       ├── backend.tf
+│   │       ├── versions.tf
+│   │       ├── providers.tf
+│   │       └── main.tf
 │   └── modules/
 ├── .gitlab-ci.yml
 ├── .trivyignore.yaml
