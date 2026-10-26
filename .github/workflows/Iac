@@ -1,1 +1,137 @@
-ol
+
+name: IaC
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Select Terraform operation"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+          - destroy
+          - drift-detection
+
+      environment:
+        description: "Select environment"
+        required: true
+        type: choice
+        default: dev
+        options:
+          - dev
+          - stg
+          - prod
+
+      aws_region:
+        description: "AWS Region"
+        required: true
+        type: choice
+        default: us-east-1
+        options:
+          - us-east-1
+          - us-east-2
+          - us-west-1
+          - us-west-2
+
+      terraform_directory:
+        description: "Terraform configuration directory"
+        required: true
+        type: string
+        default: terraform/environments/dev
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: iac-${{ github.repository }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: Terraform ${{ inputs.operation }}
+    runs-on: ubuntu-latest
+
+    environment: ${{ inputs.environment }}
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_DIR: ${{ inputs.terraform_directory }}
+      OPERATION: ${{ inputs.operation }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: GitHubIaC
+
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Verify Terraform Directory
+        run: |
+          test -d "$TF_DIR" || {
+            echo "::error::Directory not found: $TF_DIR"
+            exit 1
+          }
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform init -input=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform validate
+
+      - name: Terraform Plan
+        if: inputs.operation == 'plan'
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform plan -input=false -lock-timeout=5m
+
+      - name: Terraform Apply
+        if: inputs.operation == 'apply'
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          terraform plan -out=tfplan -input=false
+          terraform apply -input=false tfplan
+
+      - name: Terraform Destroy
+        if: inputs.operation == 'destroy'
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          terraform plan -destroy -out=tfplan -input=false
+          terraform apply -input=false tfplan
+
+      - name: Terraform Drift Detection
+        if: inputs.operation == 'drift-detection'
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          set +e
+          terraform plan -refresh-only -detailed-exitcode \
+            -input=false -lock-timeout=5m
+          RESULT=$?
+          set -e
+
+          if [ "$RESULT" -eq 2 ]; then
+            echo "::warning::Infrastructure drift detected"
+          elif [ "$RESULT" -ne 0 ]; then
+            exit "$RESULT"
+          else
+            echo "No infrastructure drift detected"
+          fi
