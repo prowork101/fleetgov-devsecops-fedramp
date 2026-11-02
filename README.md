@@ -58,10 +58,10 @@ Amazon CloudWatch → Application Logs → Infrastructure Monitoring → Operati
 
 ## Business Case
 
-FleetGov demonstrates how cloud infrastructure, DevSecOps automation, and security monitoring can support a modern defense fleet readiness management platform.
+- FleetGov demonstrates how cloud infrastructure, DevSecOps automation, and security monitoring can support a modern defense fleet readiness management platform.
 
-The architecture emphasizes secure application delivery, infrastructure reliability, automated security validation, and operational efficiency.
+- The architecture emphasizes secure application delivery, infrastructure reliability, automated security validation, and operational efficiency.
 
-Fleet readiness dashboards provide visibility into aircraft availability, maintenance requirements, operational status, and fleet performance.
+- Fleet readiness dashboards provide visibility into aircraft availability, maintenance requirements, operational status, and fleet performance.
 
-The project connects cloud engineering and federal security practices with measurable operational outcomes while demonstrating infrastructure automation, continuous security testing, and centralized monitoring.
+- The project connects cloud engineering and federal security practices with measurable operational outcomes while demonstrating infrastructure automation, continuous security testing, and centralized monitoring.
