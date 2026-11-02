@@ -1,23 +1,34 @@
 
 # FleetGov DevSecOps FedRAMP
 
+
 ## Overview
 
 FleetGov is a defense fleet readiness management application developed to demonstrate cloud engineering, DevSecOps, infrastructure automation, security compliance, and observability.
 
 The project integrates automated application delivery, containerized workloads, cloud infrastructure provisioning, security monitoring, and compliance evidence collection within an AWS cloud architecture.
 
+
 ## Technologies
 
 - **Application:** Python, FastAPI, Pytest
+
 - **Cloud Infrastructure:** AWS, Amazon ECS, AWS Fargate, Amazon ECR, VPC, Application Load Balancer
+
 - **Infrastructure as Code:** Terraform (HCL)
+
 - **Containers:** Docker, Amazon ECS
+
 - **CI/CD:** GitLab CI/CD, GitHub Actions
+
 - **Security:** Amazon GuardDuty, Trivy, Semgrep, Checkov, OWASP ZAP, SAST, SCA, DAST
+
 - **Observability:** Amazon CloudWatch, CloudWatch Logs
+
 - **Automation:** Python, GitHub Actions, AWS OIDC
+
 - **Compliance Alignment:** FedRAMP, NIST 800-53, FISMA
+
 
 ## Architecture
 
@@ -43,18 +54,29 @@ GitHub Actions → Python Automation → AWS Security Monitoring → Compliance 
 
 Amazon CloudWatch → Application Logs → Infrastructure Monitoring → Operational KPIs
 
+
 ## Implementation
 
 - Developed a Python FastAPI application supporting aircraft readiness, maintenance tracking, and fleet operational reporting.
+
 - Provisioned AWS infrastructure using modular Terraform configurations.
+
 - Containerized the application using Docker and integrated Amazon ECS Fargate for workload deployment.
+
 - Configured Amazon ECR for container image storage and management.
-- Implemented a multi-stage GitLab DevSecOps pipeline supporting infrastructure validation, application testing, security scanning, container builds, compliance evidence, and controlled deployment.
+
+- Implemented a multi stage GitLab DevSecOps pipeline supporting infrastructure validation, application testing, security scanning, container builds, compliance evidence, and controlled deployment.
+
 - Integrated Semgrep, Checkov, Trivy, and OWASP ZAP for application and infrastructure security testing.
+
 - Incorporated GitHub Actions for infrastructure automation and operational monitoring.
+
 - Configured Amazon CloudWatch for centralized application logging and infrastructure observability.
+
 - Designed security monitoring and compliance evidence collection aligned with FedRAMP, NIST 800-53, and FISMA.
+
 - Established operational KPIs for aircraft readiness, fleet availability, maintenance activity, application reliability, and infrastructure performance.
+
 
 ## Business Case
 
